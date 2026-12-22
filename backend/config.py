@@ -178,7 +178,7 @@ def get_api_key() -> str:
 def is_api_key_configured() -> bool:
     """Return boolean status ONLY — never returns any portion of the secret key."""
     key = get_api_key()
-    return bool(key and len(key) >= 30 and key.startswith("AIza"))
+    return bool(key and len(key) >= 20 and " " not in key)
 
 
 def save_api_key_to_env(new_key: str) -> None:
