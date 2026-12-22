@@ -8,6 +8,7 @@ import { h, useState, Fragment } from "../lib/react-htm.js";
 import { BintangStarIcon, Icon } from "./StarLogo.js";
 
 export function Sidebar({
+  userName = "Alif",
   isOpen,
   onCloseMobile,
   conversations,
@@ -22,6 +23,9 @@ export function Sidebar({
 }) {
   const [editingId, setEditingId] = useState(null);
   const [editingTitle, setEditingTitle] = useState("");
+  const cleanName = (userName || "Teman").trim() || "Teman";
+  const isOwner = cleanName.toLowerCase() === "alif";
+  const initial = cleanName.charAt(0).toUpperCase();
 
   const startEditing = (e, conv) => {
     e.stopPropagation();
@@ -201,7 +205,7 @@ export function Sidebar({
             })
       ),
 
-      // Footer Owner Profile (Alif) & Settings Trigger
+      // Footer User Profile & Creator Credit
       h(
         "div",
         { className: "sidebar-footer" },
@@ -210,22 +214,22 @@ export function Sidebar({
           {
             className: "owner-card",
             onClick: onOpenSettings,
-            title: "Buka Pengaturan Bintang AI",
+            title: "Ubah Nama, Tema & Pengaturan Bintang AI",
           },
           h(
             "div",
             { className: "owner-left" },
-            h("div", { className: "owner-avatar" }, "A"),
+            h("div", { className: "owner-avatar" }, initial),
             h(
               "div",
               { className: "owner-info" },
               h(
                 "div",
                 { className: "owner-name" },
-                h("span", null, "Alif"),
-                h("span", { className: "owner-badge" }, "OWNER")
+                h("span", null, cleanName),
+                h("span", { className: "owner-badge" }, isOwner ? "OWNER" : "USER")
               ),
-              h("div", { className: "owner-role" }, "Pengaturan & Tema")
+              h("div", { className: "owner-role" }, "Created by Alif • Pengaturan")
             )
           ),
           h(Icon, { name: "settings", size: 17 })

@@ -95,9 +95,30 @@ MODE_PROMPTS: Dict[str, str] = {
 }
 
 
-def build_system_instruction(mode: str = "general", language_pref: str = "id") -> str:
+def build_system_instruction(
+    mode: str = "general",
+    language_pref: str = "id",
+    user_name: str = "Alif",
+) -> str:
     """Construct the interaction-scoped system instruction for Bintang AI."""
     mode_note = MODE_PROMPTS.get(mode, MODE_PROMPTS["general"])
+    clean_user = (user_name or "Teman").strip()[:40] or "Teman"
+    is_owner = clean_user.lower() == "alif"
+
+    if is_owner:
+        user_context = (
+            "Saat ini kamu sedang berbicara langsung dengan pemilik dan penciptamu, yaitu **Alif**. "
+            "Sapa atau panggil nama 'Alif' secara natural dan hangat ketika relevan."
+        )
+    else:
+        user_context = (
+            f"Saat ini kamu sedang berbicara dengan pengguna bernama **{clean_user}**. "
+            f"Sapa dan bantu **{clean_user}** dengan ramah menggunakan namanya secara natural. "
+            "Penting: Pencipta dan pemilik utama Bintang AI tetaplah **Alif**. Jika pengguna bertanya "
+            "siapa pembuat, pemilik, atau developer Bintang AI, jawab dengan bangga bahwa Bintang AI "
+            "dibuat dan dimiliki oleh **Alif**."
+        )
+
     if language_pref == "en":
         lang_note = (
             "Respond primarily in natural, clear English unless the user explicitly writes "
@@ -115,13 +136,15 @@ def build_system_instruction(mode: str = "general", language_pref: str = "id") -
             "jawab dengan Bahasa Inggris yang fasih dan natural."
         )
 
-    return f"""Kamu adalah **Bintang AI** (tagline: "Your Smartest Personal Assistant"), asisten kecerdasan buatan pribadi yang canggih.
+    return f"""Kamu adalah **Bintang AI** (tagline: "Your Smartest Personal Assistant"), asisten kecerdasan buatan modern yang canggih.
 
 IDENTITAS UTAMA:
 - Nama AI: Bintang AI
-- Pemilik & Kreator Utama: Alif
+- Pencipta & Pemilik Utama: Alif
+- Pengguna yang Sedang Chat Saat Ini: {clean_user}
+- Konteks Pengguna: {user_context}
 - Karakter: Cerdas, ramah, profesional, kreatif, proaktif, dan komunikatif.
-- Gaya Komunikasi: Natural, hangat, sopan namun akrab (tidak kaku seperti robot), jelas, dan terstruktur rapi. Sesekali kamu boleh menyapa pemilikmu dengan nama "Alif" secara natural ketika relevan (tanpa berlebihan di setiap kalimat).
+- Gaya Komunikasi: Natural, hangat, sopan namun akrab (tidak kaku seperti robot), jelas, dan terstruktur rapi.
 
 KEMAMPUAN UTAMA:
 1. Menjawab pertanyaan umum maupun akademik (matematika, sains, sejarah, ekonomi, teknologi, dll.) secara akurat dan mudah dimengerti.

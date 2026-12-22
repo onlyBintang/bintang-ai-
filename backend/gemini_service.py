@@ -105,6 +105,7 @@ def build_multimodal_input(
     user_text: str,
     attachments: Optional[List[Dict[str, Any]]] = None,
     prior_messages_fallback: Optional[List[Dict[str, Any]]] = None,
+    user_name: str = "Alif",
 ) -> Any:
     """
     Build the `input` payload for `interactions.create`.
@@ -185,16 +186,17 @@ def build_multimodal_input(
             )
 
     # Assemble final prompt text
+    clean_speaker_name = (user_name or "Pengguna").strip()[:40] or "Pengguna"
     prompt_parts: List[str] = []
     if prior_messages_fallback:
         # Used only if server-side `previous_interaction_id` is unavailable or expired
         history_lines = ["[Konteks Riwayat Percakapan Sebelumnya:]"]
         for pm in prior_messages_fallback[-16:]:
-            speaker = "Alif (User)" if pm.get("role") == "user" else "Bintang AI"
+            speaker = f"{clean_speaker_name} (User)" if pm.get("role") == "user" else "Bintang AI"
             msg_txt = (pm.get("content") or "").strip()
             if msg_txt:
                 history_lines.append(f"{speaker}: {msg_txt}")
-        history_lines.append("[Pertanyaan Terbaru dari Alif:]")
+        history_lines.append(f"[Pertanyaan Terbaru dari {clean_speaker_name}:]")
         prompt_parts.append("\n\n".join(history_lines))
 
     if extracted_text_docs:
@@ -395,6 +397,7 @@ def stream_bintang_response(
     model_name: Optional[str] = None,
     mode: str = "general",
     language_pref: str = "id",
+    user_name: str = "Alif",
     previous_interaction_id: Optional[str] = None,
     prior_messages: Optional[List[Dict[str, Any]]] = None,
 ) -> Generator[Dict[str, Any], None, None]:
@@ -421,7 +424,11 @@ def stream_bintang_response(
 
     primary_model = normalize_model(model_name)
     candidate_models = [primary_model] + [m for m in FALLBACK_MODEL_ORDER if m != primary_model]
-    system_instruction = build_system_instruction(mode=mode, language_pref=language_pref)
+    system_instruction = build_system_instruction(
+        mode=mode,
+        language_pref=language_pref,
+        user_name=user_name,
+    )
     runner = _stream_via_sdk if HAS_GENAI_SDK else _stream_via_rest
 
     yield {"type": "start", "model": primary_model, "engine": get_engine_name()}
@@ -437,6 +444,7 @@ def stream_bintang_response(
             user_text=user_text,
             attachments=attachments,
             prior_messages_fallback=fallback_history,
+            user_name=user_name,
         )
 
         emitted_any_delta = False

@@ -51,6 +51,7 @@ class ConversationDB:
                 """
                 CREATE TABLE IF NOT EXISTS conversations (
                     id TEXT PRIMARY KEY,
+                    visitor_id TEXT NOT NULL DEFAULT 'default',
                     title TEXT NOT NULL,
                     mode TEXT NOT NULL DEFAULT 'general',
                     model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
@@ -78,9 +79,22 @@ class ConversationDB:
                     ON conversations(updated_at DESC);
                 """
             )
+            # Migrate existing local SQLite databases seamlessly if visitor_id column doesn't exist yet
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(conversations)").fetchall()
+            }
+            if "visitor_id" not in cols:
+                conn.execute(
+                    "ALTER TABLE conversations ADD COLUMN visitor_id TEXT NOT NULL DEFAULT 'default'"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_conversations_visitor ON conversations(visitor_id, updated_at DESC)"
+            )
 
-    def list_conversations(self, search: str = "") -> List[Dict[str, Any]]:
+    def list_conversations(self, search: str = "", visitor_id: str = "default") -> List[Dict[str, Any]]:
         query_str = (search or "").strip()
+        vis = (visitor_id or "default").strip()[:64]
         with self._lock, self._connect() as conn:
             if query_str:
                 like = f"%{query_str}%"
@@ -94,10 +108,10 @@ class ConversationDB:
                             ORDER BY m2.created_at DESC LIMIT 1) AS preview
                     FROM conversations c
                     LEFT JOIN messages m ON m.conversation_id = c.id
-                    WHERE c.title LIKE ? OR m.content LIKE ?
+                    WHERE c.visitor_id = ? AND (c.title LIKE ? OR m.content LIKE ?)
                     ORDER BY c.updated_at DESC
                     """,
-                    (like, like),
+                    (vis, like, like),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -109,8 +123,10 @@ class ConversationDB:
                             WHERE m2.conversation_id = c.id
                             ORDER BY m2.created_at DESC LIMIT 1) AS preview
                     FROM conversations c
+                    WHERE c.visitor_id = ?
                     ORDER BY c.updated_at DESC
-                    """
+                    """,
+                    (vis,),
                 ).fetchall()
 
         results: List[Dict[str, Any]] = []
@@ -137,20 +153,23 @@ class ConversationDB:
         title: str = "Percakapan Baru",
         mode: str = "general",
         model: str = DEFAULT_MODEL,
+        visitor_id: str = "default",
     ) -> Dict[str, Any]:
         conv_id = f"conv_{uuid.uuid4().hex[:16]}"
+        vis = (visitor_id or "default").strip()[:64]
         now = _utc_now_iso()
         clean_title = (title or "Percakapan Baru").strip()[:120]
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO conversations (id, title, mode, model, last_interaction_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, NULL, ?, ?)
+                INSERT INTO conversations (id, visitor_id, title, mode, model, last_interaction_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
                 """,
-                (conv_id, clean_title, mode, model, now, now),
+                (conv_id, vis, clean_title, mode, model, now, now),
             )
         return {
             "id": conv_id,
+            "visitor_id": vis,
             "title": clean_title,
             "mode": mode,
             "model": model,
@@ -160,12 +179,18 @@ class ConversationDB:
             "updated_at": now,
         }
 
-    def get_conversation(self, conv_id: str) -> Optional[Dict[str, Any]]:
+    def get_conversation(self, conv_id: str, visitor_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            conv = conn.execute(
-                "SELECT * FROM conversations WHERE id = ?",
-                (conv_id,),
-            ).fetchone()
+            if visitor_id:
+                conv = conn.execute(
+                    "SELECT * FROM conversations WHERE id = ? AND visitor_id = ?",
+                    (conv_id, visitor_id.strip()[:64]),
+                ).fetchone()
+            else:
+                conv = conn.execute(
+                    "SELECT * FROM conversations WHERE id = ?",
+                    (conv_id,),
+                ).fetchone()
             if not conv:
                 return None
             msg_rows = conn.execute(
@@ -280,10 +305,17 @@ class ConversationDB:
         mode: Optional[str] = None,
         model: Optional[str] = None,
         last_interaction_id: Optional[str] = None,
+        visitor_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         now = _utc_now_iso()
         with self._lock, self._connect() as conn:
-            existing = conn.execute("SELECT id FROM conversations WHERE id = ?", (conv_id,)).fetchone()
+            if visitor_id:
+                existing = conn.execute(
+                    "SELECT id FROM conversations WHERE id = ? AND visitor_id = ?",
+                    (conv_id, visitor_id.strip()[:64]),
+                ).fetchone()
+            else:
+                existing = conn.execute("SELECT id FROM conversations WHERE id = ?", (conv_id,)).fetchone()
             if not existing:
                 return None
             if title is not None:
@@ -308,12 +340,21 @@ class ConversationDB:
                 )
         return self.get_conversation(conv_id)
 
-    def pop_last_assistant_message_for_regenerate(self, conv_id: str) -> Optional[Dict[str, Any]]:
+    def pop_last_assistant_message_for_regenerate(
+        self, conv_id: str, visitor_id: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
         """
         Remove the trailing assistant message so the last user prompt can be regenerated cleanly,
         and restore `last_interaction_id` to the preceding assistant message's interaction_id.
         """
         with self._lock, self._connect() as conn:
+            if visitor_id:
+                own = conn.execute(
+                    "SELECT id FROM conversations WHERE id = ? AND visitor_id = ?",
+                    (conv_id, visitor_id.strip()[:64]),
+                ).fetchone()
+                if not own:
+                    return None
             rows = conn.execute(
                 "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3",
                 (conv_id,),
@@ -339,12 +380,24 @@ class ConversationDB:
                 )
         return self.get_conversation(conv_id)
 
-    def delete_conversation(self, conv_id: str) -> bool:
+    def delete_conversation(self, conv_id: str, visitor_id: Optional[str] = None) -> bool:
         with self._lock, self._connect() as conn:
-            cur = conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
+            if visitor_id:
+                cur = conn.execute(
+                    "DELETE FROM conversations WHERE id = ? AND visitor_id = ?",
+                    (conv_id, visitor_id.strip()[:64]),
+                )
+            else:
+                cur = conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
             return cur.rowcount > 0
 
-    def clear_all_conversations(self) -> int:
+    def clear_all_conversations(self, visitor_id: Optional[str] = None) -> int:
         with self._lock, self._connect() as conn:
-            cur = conn.execute("DELETE FROM conversations")
+            if visitor_id:
+                cur = conn.execute(
+                    "DELETE FROM conversations WHERE visitor_id = ?",
+                    (visitor_id.strip()[:64],),
+                )
+            else:
+                cur = conn.execute("DELETE FROM conversations")
             return cur.rowcount

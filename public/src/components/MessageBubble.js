@@ -17,6 +17,7 @@ function formatFileSize(bytes) {
 
 export function MessageBubble({
   message,
+  userName = "Alif",
   isLastAssistant,
   isStreaming,
   isSpeaking,
@@ -27,6 +28,8 @@ export function MessageBubble({
   const [copied, setCopied] = useState(false);
   const isUser = message.role === "user";
   const attachments = message.attachments || [];
+  const cleanName = (userName || "Alif").trim() || "Kamu";
+  const userInitial = cleanName.charAt(0).toUpperCase();
 
   const handleCopyAnswer = async () => {
     try {
@@ -45,7 +48,7 @@ export function MessageBubble({
     h(
       "div",
       { className: `msg-avatar ${isUser ? "user" : "ai"}` },
-      isUser ? "A" : h(BintangStarIcon, { size: 21 })
+      isUser ? userInitial : h(BintangStarIcon, { size: 21 })
     ),
     h(
       "div",
@@ -53,7 +56,7 @@ export function MessageBubble({
       h(
         "div",
         { className: "msg-sender-line" },
-        h("span", null, isUser ? "Alif" : "Bintang AI"),
+        h("span", null, isUser ? cleanName : "Bintang AI"),
         !isUser && message.model
           ? h("span", { className: "msg-model-tag" }, message.model)
           : null

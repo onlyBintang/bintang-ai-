@@ -15,6 +15,8 @@ import { BintangStarIcon, Icon } from "./StarLogo.js";
 export function SettingsModal({
   isOpen,
   onClose,
+  userName,
+  onChangeUserName,
   theme,
   onSetTheme,
   models,
@@ -84,30 +86,53 @@ export function SettingsModal({
         )
       ),
 
-      // Owner Identity Section
+      // User Profile & Creator Identity Section
       h(
         "div",
         { className: "settings-group" },
-        h("div", { className: "settings-group-title" }, "Identitas Asisten & Pemilik"),
+        h("div", { className: "settings-group-title" }, "Profil Pengguna & Identitas AI"),
+        h(
+          "div",
+          { className: "setting-row" },
+          h(
+            "div",
+            null,
+            h("div", { className: "setting-label" }, "Nama Panggilan Kamu"),
+            h(
+              "div",
+              { className: "setting-hint" },
+              "Bintang AI akan menyapa sesuai nama yang kamu isi di sini"
+            )
+          ),
+          h("input", {
+            type: "text",
+            maxLength: 32,
+            className: "secret-input",
+            style: { maxWidth: "190px", fontFamily: "inherit", fontWeight: 600 },
+            placeholder: "Masukkan namamu…",
+            value: userName || "",
+            onChange: (e) => onChangeUserName(e.target.value),
+          })
+        ),
         h(
           "div",
           { className: "setting-row" },
           h(
             "div",
             { className: "owner-left" },
-            h("div", { className: "owner-avatar" }, "A"),
+            h("div", { className: "owner-avatar" }, "⭐"),
             h(
               "div",
               null,
-              h("div", { className: "setting-label" }, "Alif — Pemilik Bintang AI"),
+              h("div", { className: "setting-label" }, "Bintang AI — Created by Alif"),
               h(
                 "div",
                 { className: "setting-hint" },
-                "Karakter AI: Cerdas, ramah, profesional, kreatif & komunikatif"
+                "Your Smartest Personal Assistant • Ditenagai Google Gemini API"
               )
             )
           ),
-          h("span", { className: "owner-badge" }, "PERSONAL AI")
+          h("span", { className: "owner-badge" }, "CREATOR: ALIF")
         )
       ),
 

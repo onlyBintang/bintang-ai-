@@ -4,8 +4,33 @@
  * Never stores, reads, or exposes any API key on the client.
  */
 
+const VISITOR_KEY = "bintang_ai_visitor_id_v1";
+
+export function getVisitorId() {
+  try {
+    const isLocal =
+      window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+    let vid = localStorage.getItem(VISITOR_KEY);
+    if (!vid) {
+      vid = isLocal
+        ? "default"
+        : `vis_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(VISITOR_KEY, vid);
+    }
+    return vid;
+  } catch (_) {
+    return "default";
+  }
+}
+
+function buildHeaders(withJson = false) {
+  const headers = { "X-Visitor-Id": getVisitorId() };
+  if (withJson) headers["Content-Type"] = "application/json";
+  return headers;
+}
+
 export async function fetchServerStatus() {
-  const res = await fetch("/api/status");
+  const res = await fetch("/api/status", { headers: buildHeaders(false) });
   if (!res.ok) throw new Error("Gagal memeriksa status server Bintang AI.");
   return res.json();
 }
@@ -13,7 +38,7 @@ export async function fetchServerStatus() {
 export async function saveServerSecretKey(apiKey) {
   const res = await fetch("/api/config/secret", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: buildHeaders(true),
     body: JSON.stringify({ api_key: apiKey }),
   });
   const data = await res.json();
@@ -25,14 +50,16 @@ export async function saveServerSecretKey(apiKey) {
 
 export async function fetchConversations(searchQuery = "") {
   const qs = searchQuery ? `?q=${encodeURIComponent(searchQuery)}` : "";
-  const res = await fetch(`/api/conversations${qs}`);
+  const res = await fetch(`/api/conversations${qs}`, { headers: buildHeaders(false) });
   if (!res.ok) throw new Error("Gagal memuat riwayat percakapan.");
   const data = await res.json();
   return data.conversations || [];
 }
 
 export async function fetchConversationById(convId) {
-  const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}`);
+  const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}`, {
+    headers: buildHeaders(false),
+  });
   const data = await res.json();
   if (!res.ok || !data.ok) {
     throw new Error(data.error || "Percakapan tidak ditemukan.");
@@ -43,7 +70,7 @@ export async function fetchConversationById(convId) {
 export async function renameConversation(convId, title) {
   const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: buildHeaders(true),
     body: JSON.stringify({ title }),
   });
   const data = await res.json();
@@ -54,6 +81,7 @@ export async function renameConversation(convId, title) {
 export async function deleteConversationById(convId) {
   const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}`, {
     method: "DELETE",
+    headers: buildHeaders(false),
   });
   const data = await res.json();
   if (!res.ok || !data.ok) throw new Error(data.error || "Gagal menghapus percakapan.");
@@ -61,7 +89,10 @@ export async function deleteConversationById(convId) {
 }
 
 export async function clearAllConversations() {
-  const res = await fetch("/api/conversations", { method: "DELETE" });
+  const res = await fetch("/api/conversations", {
+    method: "DELETE",
+    headers: buildHeaders(false),
+  });
   const data = await res.json();
   if (!res.ok || !data.ok) throw new Error(data.error || "Gagal membersihkan riwayat.");
   return data.deleted_count;
@@ -81,7 +112,7 @@ export async function streamChatRequest({
 }) {
   const res = await fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: buildHeaders(true),
     body: JSON.stringify(payload),
     signal,
   });

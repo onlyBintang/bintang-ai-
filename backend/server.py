@@ -136,6 +136,12 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
         client_ip = self.client_address[0]
         return client_ip in ("127.0.0.1", "::1", "localhost")
 
+    def _get_visitor_id(self) -> str:
+        raw_vid = (self.headers.get("X-Visitor-Id") or "").strip()
+        if raw_vid and re.fullmatch(r"[A-Za-z0-9_-]{4,64}", raw_vid):
+            return raw_vid
+        return "default"
+
     def _resolve_request_path_and_query(self) -> tuple[str, dict[str, list[str]]]:
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
@@ -173,15 +179,17 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/conversations":
+            visitor_id = self._get_visitor_id()
             search_q = (query.get("q", [""])[0] or "").strip()
-            items = self.db.list_conversations(search=search_q)
+            items = self.db.list_conversations(search=search_q, visitor_id=visitor_id)
             self._send_json(HTTPStatus.OK, {"ok": True, "conversations": items})
             return
 
         conv_match = re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]+)", path)
         if conv_match:
+            visitor_id = self._get_visitor_id()
             conv_id = conv_match.group(1)
-            conv = self.db.get_conversation(conv_id)
+            conv = self.db.get_conversation(conv_id, visitor_id=visitor_id)
             if not conv:
                 self._send_json(
                     HTTPStatus.NOT_FOUND,
@@ -211,10 +219,13 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/conversations":
+            visitor_id = self._get_visitor_id()
             title = body.get("title") or "Percakapan Baru"
             mode = body.get("mode") or "general"
             model = normalize_model(body.get("model"))
-            conv = self.db.create_conversation(title=title, mode=mode, model=model)
+            conv = self.db.create_conversation(
+                title=title, mode=mode, model=model, visitor_id=visitor_id
+            )
             self._send_json(HTTPStatus.CREATED, {"ok": True, "conversation": conv})
             return
 
@@ -245,6 +256,7 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(err)})
             return
 
+        visitor_id = self._get_visitor_id()
         conv_id = conv_match.group(1)
         model_val = normalize_model(body["model"]) if "model" in body and body["model"] else None
         updated = self.db.update_conversation(
@@ -252,6 +264,7 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             title=body.get("title"),
             mode=body.get("mode"),
             model=model_val,
+            visitor_id=visitor_id,
         )
         if not updated:
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Percakapan tidak ditemukan."})
@@ -261,15 +274,16 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         path, _ = self._resolve_request_path_and_query()
 
+        visitor_id = self._get_visitor_id()
         if path == "/api/conversations":
-            deleted_count = self.db.clear_all_conversations()
+            deleted_count = self.db.clear_all_conversations(visitor_id=visitor_id)
             self._send_json(HTTPStatus.OK, {"ok": True, "deleted_count": deleted_count})
             return
 
         conv_match = re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]+)", path)
         if conv_match:
             conv_id = conv_match.group(1)
-            deleted = self.db.delete_conversation(conv_id)
+            deleted = self.db.delete_conversation(conv_id, visitor_id=visitor_id)
             if not deleted:
                 self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Percakapan tidak ditemukan."})
                 return
@@ -294,14 +308,14 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             return
 
         raw_key = str(body.get("api_key") or "").strip()
-        if len(raw_key) < 30 or " " in raw_key or not raw_key.startswith("AIza"):
+        if len(raw_key) < 20 or " " in raw_key:
             self._send_json(
                 HTTPStatus.BAD_REQUEST,
                 {
                     "ok": False,
                     "error": (
-                        "Format API Key belum tepat. Gemini API Key dari Google AI Studio "
-                        "selalu diawali dengan 'AIza...' (sekitar 39 karakter, tanpa spasi)."
+                        "Format API Key belum tepat. Pastikan menyalin seluruh Gemini API Key "
+                        "dari Google AI Studio secara utuh tanpa spasi."
                     ),
                 },
             )
@@ -340,19 +354,23 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        visitor_id = self._get_visitor_id()
         mode = str(body.get("mode") or "general")
         language_pref = str(body.get("language") or "id")
+        user_name = str(body.get("user_name") or "Alif").strip()[:40] or "Alif"
         model = normalize_model(body.get("model") or DEFAULT_MODEL)
         conv_id = body.get("conversation_id")
 
         conv: Optional[Dict[str, Any]] = None
         if conv_id:
-            conv = self.db.get_conversation(str(conv_id))
+            conv = self.db.get_conversation(str(conv_id), visitor_id=visitor_id)
 
         is_new_conversation = False
         if not conv:
             title = generate_smart_title(user_message, attachments)
-            conv = self.db.create_conversation(title=title, mode=mode, model=model)
+            conv = self.db.create_conversation(
+                title=title, mode=mode, model=model, visitor_id=visitor_id
+            )
             is_new_conversation = True
         else:
             # Auto-title if conversation existed with default placeholder and 0 messages
@@ -408,6 +426,7 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             model_name=model,
             mode=mode,
             language_pref=language_pref,
+            user_name=user_name,
             previous_interaction_id=previous_interaction_id,
             prior_messages=prior_messages,
         ):
@@ -462,12 +481,13 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             )
 
     def _handle_chat_regenerate(self, body: Dict[str, Any]) -> None:
+        visitor_id = self._get_visitor_id()
         conv_id = str(body.get("conversation_id") or "").strip()
         if not conv_id:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "conversation_id wajib diisi."})
             return
 
-        conv = self.db.pop_last_assistant_message_for_regenerate(conv_id)
+        conv = self.db.pop_last_assistant_message_for_regenerate(conv_id, visitor_id=visitor_id)
         if not conv:
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Percakapan tidak ditemukan."})
             return
@@ -484,6 +504,7 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
         prior_messages = messages[:-1]
         mode = str(body.get("mode") or conv.get("mode") or "general")
         language_pref = str(body.get("language") or "id")
+        user_name = str(body.get("user_name") or "Alif").strip()[:40] or "Alif"
         model = normalize_model(body.get("model") or conv.get("model") or DEFAULT_MODEL)
 
         # Reconstruct inline image attachments from stored data-URL preview if present
@@ -528,6 +549,7 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             model_name=model,
             mode=mode,
             language_pref=language_pref,
+            user_name=user_name,
             previous_interaction_id=conv.get("last_interaction_id"),
             prior_messages=prior_messages,
         ):

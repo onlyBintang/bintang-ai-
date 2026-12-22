@@ -24,8 +24,15 @@ import { WelcomeView } from "./components/WelcomeView.js";
 import { MessageBubble } from "./components/MessageBubble.js";
 import { ChatComposer } from "./components/ChatComposer.js";
 import { SettingsModal } from "./components/SettingsModal.js";
+import { BintangStarIcon } from "./components/StarLogo.js";
 
 const PREFS_STORAGE_KEY = "bintang_ai_ui_prefs_v1";
+
+function isLocalhostEnv() {
+  return (
+    window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost"
+  );
+}
 
 function loadUiPrefs() {
   try {
@@ -37,8 +44,12 @@ function loadUiPrefs() {
 
 export function App() {
   const initialPrefs = loadUiPrefs();
+  const defaultName = initialPrefs.userName || (isLocalhostEnv() ? "Alif" : "");
 
   // UI & Preferences State (Strictly UI prefs only — NEVER stores secrets)
+  const [userName, setUserName] = useState(defaultName || "Teman");
+  const [showNameModal, setShowNameModal] = useState(!defaultName && !isLocalhostEnv());
+  const [draftVisitorName, setDraftVisitorName] = useState("");
   const [theme, setTheme] = useState(initialPrefs.theme || "dark");
   const [selectedModel, setSelectedModel] = useState(initialPrefs.model || "gemini-4-hydrogen");
   const [activeMode, setActiveMode] = useState(initialPrefs.mode || "general");
@@ -118,6 +129,7 @@ export function App() {
       localStorage.setItem(
         PREFS_STORAGE_KEY,
         JSON.stringify({
+          userName,
           theme,
           model: selectedModel,
           mode: activeMode,
@@ -129,7 +141,7 @@ export function App() {
         })
       );
     } catch (_) {}
-  }, [theme, selectedModel, activeMode, language, speechLang, ttsEngine, speechRate, autoSpeak]);
+  }, [userName, theme, selectedModel, activeMode, language, speechLang, ttsEngine, speechRate, autoSpeak]);
 
   // Auto-scroll to latest message during conversation & streaming
   useEffect(() => {
@@ -337,6 +349,7 @@ export function App() {
           model: selectedModel,
           mode: activeMode,
           language,
+          user_name: (userName || "Teman").trim() || "Teman",
         },
         onMeta: (meta) => {
           if (meta.conversation_id) setActiveConvId(meta.conversation_id);
@@ -440,6 +453,7 @@ export function App() {
           model: selectedModel,
           mode: activeMode,
           language,
+          user_name: (userName || "Teman").trim() || "Teman",
         },
         onDelta: (chunk) => {
           streamedText += chunk;
@@ -493,6 +507,7 @@ export function App() {
 
     // Left Navigation Sidebar
     h(Sidebar, {
+      userName,
       isOpen: mobileSidebarOpen,
       onCloseMobile: () => setMobileSidebarOpen(false),
       conversations,
@@ -552,6 +567,7 @@ export function App() {
         { className: "chat-scroll-area" },
         messages.length === 0
           ? h(WelcomeView, {
+              userName,
               activeMode,
               onSelectMode: setActiveMode,
               onTriggerPrompt: (promptText) => executeSendPrompt(promptText),
@@ -563,6 +579,7 @@ export function App() {
                 h(MessageBubble, {
                   key: msg.id,
                   message: msg,
+                  userName,
                   isLastAssistant: msg.id === lastAssistantId,
                   isStreaming,
                   isSpeaking: speakingMessageId === msg.id,
@@ -593,10 +610,78 @@ export function App() {
       })
     ),
 
+    // First-time Public Visitor Name Welcome Popup
+    showNameModal
+      ? h(
+          "div",
+          { className: "modal-backdrop" },
+          h(
+            "form",
+            {
+              className: "settings-modal",
+              style: { maxWidth: "430px", textAlign: "center", alignItems: "center" },
+              onSubmit: (e) => {
+                e.preventDefault();
+                const chosen = draftVisitorName.trim() || "Teman";
+                setUserName(chosen);
+                setShowNameModal(false);
+              },
+            },
+            h("div", { className: "hero-emblem", style: { marginBottom: "4px" } }, h(BintangStarIcon, { size: 38 })),
+            h("div", { className: "modal-title" }, "Selamat Datang di BINTANG AI"),
+            h(
+              "div",
+              { className: "setting-hint", style: { maxWidth: "340px", lineHeight: "1.5" } },
+              "Your Smartest Personal Assistant (Created by Alif). Siapa nama panggilanmu agar Bintang AI bisa menyapamu?"
+            ),
+            h("input", {
+              type: "text",
+              autoFocus: true,
+              maxLength: 32,
+              className: "secret-input",
+              style: {
+                width: "100%",
+                textAlign: "center",
+                fontFamily: "inherit",
+                fontSize: "0.95rem",
+                fontWeight: 600,
+                padding: "11px 14px",
+              },
+              placeholder: "Ketik nama panggilanmu…",
+              value: draftVisitorName,
+              onChange: (e) => setDraftVisitorName(e.target.value),
+            }),
+            h(
+              "div",
+              { style: { display: "flex", gap: "8px", width: "100%", justifyContent: "center" } },
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "pill-toggle-btn",
+                  onClick: () => {
+                    setUserName("Teman");
+                    setShowNameModal(false);
+                  },
+                },
+                "Lewati"
+              ),
+              h(
+                "button",
+                { type: "submit", className: "primary-btn", style: { flex: 1 } },
+                "Mulai Chat ✨"
+              )
+            )
+          )
+        )
+      : null,
+
     // Settings Modal
     h(SettingsModal, {
       isOpen: settingsOpen,
       onClose: () => setSettingsOpen(false),
+      userName,
+      onChangeUserName: (val) => setUserName(val),
       theme,
       onSetTheme: setTheme,
       models,

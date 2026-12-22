@@ -71,7 +71,8 @@ export const CAPABILITY_MODES = [
   },
 ];
 
-export function WelcomeView({ activeMode, onSelectMode, onTriggerPrompt }) {
+export function WelcomeView({ userName = "Alif", activeMode, onSelectMode, onTriggerPrompt }) {
+  const displayUser = (userName || "Alif").trim() || "Teman";
   return h(
     "div",
     { className: "welcome-container" },
@@ -79,12 +80,12 @@ export function WelcomeView({ activeMode, onSelectMode, onTriggerPrompt }) {
     h(
       "div",
       { className: "hero-tagline-pill" },
-      h("span", null, "⭐ BINTANG AI • Your Smartest Personal Assistant")
+      h("span", null, "⭐ BINTANG AI • Your Smartest Personal Assistant • Created by Alif")
     ),
     h(
       "h1",
       { className: "hero-greeting" },
-      "Halo Alif! Saya ",
+      `Halo ${displayUser}! Saya `,
       h("span", { className: "hero-greeting-highlight" }, "Bintang AI"),
       ". Ada yang bisa saya bantu hari ini?"
     ),
