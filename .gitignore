@@ -1,0 +1,20 @@
+# Server-side secrets (NEVER commit API keys)
+.env
+.env.local
+
+# Local SQLite database & uploads
+backend/data/*.db
+backend/data/*.db-journal
+backend/data/*.db-wal
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / Editor
+node_modules/
+dist/
+.vscode/
+.DS_Store
