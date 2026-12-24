@@ -107,8 +107,7 @@ export function SettingsModal({
           h("input", {
             type: "text",
             maxLength: 32,
-            className: "secret-input",
-            style: { maxWidth: "190px", fontFamily: "inherit", fontWeight: 600 },
+            className: "secret-input setting-name-input",
             placeholder: "Masukkan namamu…",
             value: userName || "",
             onChange: (e) => onChangeUserName(e.target.value),
@@ -298,7 +297,7 @@ export function SettingsModal({
           { className: "secret-box" },
           h(
             "div",
-            { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
+            { style: { display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" } },
             h(
               "div",
               { style: { display: "flex", alignItems: "center", gap: "8px" } },

@@ -72,6 +72,16 @@ export function Sidebar({
             h("span", { className: "brand-title" }, "BINTANG AI"),
             h("span", { className: "brand-sub" }, "Your Smartest Personal Assistant")
           )
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "icon-btn sidebar-close-btn",
+            onClick: onCloseMobile,
+            title: "Tutup Navigasi",
+          },
+          h(Icon, { name: "close", size: 17 })
         )
       ),
 

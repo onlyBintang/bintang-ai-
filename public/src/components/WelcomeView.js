@@ -138,8 +138,12 @@ export function WelcomeView({ userName = "Alif", activeMode, onSelectMode, onTri
             onClick: () => onSelectMode(cap.id),
           },
           h("div", { className: "cap-icon" }, h(Icon, { name: cap.icon, size: 19 })),
-          h("div", { className: "cap-title" }, cap.title),
-          h("div", { className: "cap-sub" }, cap.sub)
+          h(
+            "div",
+            { className: "cap-text-wrap" },
+            h("div", { className: "cap-title" }, cap.title),
+            h("div", { className: "cap-sub" }, cap.sub)
+          )
         )
       )
     )

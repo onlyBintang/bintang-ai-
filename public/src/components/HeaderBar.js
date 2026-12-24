@@ -58,17 +58,27 @@ export function HeaderBar({
     h(
       "div",
       { className: "topbar-right" },
-      // Model Selector
+      // Model Selector (with status dot indicator visible on mobile)
       h(
-        "select",
-        {
-          className: "model-select",
-          value: selectedModel,
-          onChange: (e) => onSelectModel(e.target.value),
-          title: "Pilih Model Otak Gemini API",
-        },
-        (models || []).map((m) =>
-          h("option", { key: m.id, value: m.id }, m.name)
+        "div",
+        { className: "model-select-wrap" },
+        h("span", {
+          className: `status-dot mobile-only-dot ${apiConfigured ? "" : "warn"}`,
+          title: apiConfigured
+            ? "Gemini API Aktif • Server-Side Secret Aman"
+            : "Menunggu Konfigurasi API Key Server",
+        }),
+        h(
+          "select",
+          {
+            className: "model-select",
+            value: selectedModel,
+            onChange: (e) => onSelectModel(e.target.value),
+            title: "Pilih Model Otak Gemini API",
+          },
+          (models || []).map((m) =>
+            h("option", { key: m.id, value: m.id }, m.name)
+          )
         )
       ),
 

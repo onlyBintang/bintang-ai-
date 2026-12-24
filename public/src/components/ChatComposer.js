@@ -34,12 +34,16 @@ export function ChatComposer({
     ? `${inputText}${inputText && !inputText.endsWith(" ") ? " " : ""}${interimSpeech}`
     : inputText;
 
-  // Auto-resize textarea smoothly
+  // Auto-resize textarea smoothly (reset to single-line height when empty so iOS WebKit doesn't inflate height from placeholder)
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    if (!displayValue) {
+      el.style.height = "";
+      return;
+    }
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 170)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [displayValue]);
 
   const handleKeyDown = (e) => {
@@ -160,8 +164,8 @@ export function ChatComposer({
           rows: 1,
           className: "composer-textarea",
           placeholder: isListening
-            ? "Mendengarkan suara Anda… silakan berbicara…"
-            : "Tanyakan apa saja pada Bintang AI, upload gambar/dokumen, atau minta bantuan coding…",
+            ? "Mendengarkan suara Anda…"
+            : "Tanya apa saja pada Bintang AI…",
           value: displayValue,
           onChange: (e) => onInputChange(e.target.value),
           onKeyDown: handleKeyDown,
