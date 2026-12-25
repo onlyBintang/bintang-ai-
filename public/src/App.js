@@ -116,9 +116,12 @@ export function App() {
   const [engineName, setEngineName] = useState("Interactions API");
   const [models, setModels] = useState([
     { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", badge: "Default" },
+    { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", badge: "Kuota Besar" },
+    { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite", badge: "Hemat Kuota" },
+    { id: "gemma-4-31b-it", name: "Gemma 4 (31B)", badge: "Free-Tier Ekstra" },
+    { id: "gemma-4-26b-a4b-it", name: "Gemma 4 MoE (26B)", badge: "Kilat" },
     { id: "gemini-4-neon", name: "Gemini 4 Neon", badge: "High Intelligence" },
     { id: "gemini-4-carbon", name: "Gemini 4 Carbon", badge: "Frontier Coding" },
-    { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", badge: "Ultra Cepat" },
   ]);
 
   const [conversations, setConversations] = useState([]);

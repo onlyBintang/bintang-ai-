@@ -10,10 +10,12 @@ zero-dependency Interactions API v1beta SSE/REST client fallback using Python's 
 from __future__ import annotations
 
 import base64
+import html
 import json
 import random
 import re
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -224,6 +226,15 @@ def build_multimodal_input(
 
 URL_REGEX = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
+WEB_SEARCH_INTENT_RE = re.compile(
+    r"\b(berita|terbaru|terkini|hari\s+ini|minggu\s+ini|bulan\s+ini|tahun\s+ini|"
+    r"sekarang|saat\s+ini|2025|2026|2027|cari(?:kan)?\s+di\s+(?:web|google|internet)|"
+    r"harga|promo|diskon|bandingkan\s+(?:harga|produk|hp|laptop)|rilis|keluaran\s+baru|"
+    r"penerbangan|tiket\s+pesawat|hotel\s+di|cuaca|kurs|nilai\s+tukar|saham|bitcoin|"
+    r"skor|klasemen|jadwal\s+pertandingan|tempat\s+nonton|platform\s+streaming|trending)\b",
+    re.IGNORECASE,
+)
+
 MAPS_KEYWORDS_RE = re.compile(
     r"\b(google\s*maps|maps|lokasi|tempat\s+makan|restoran|kuliner|kafe|cafe|warkop|"
     r"hotel\s+dekat|penginapan|wisata|terdekat|dekat\s+sini|alamat|rute|arah\s+jalan|"
@@ -232,9 +243,7 @@ MAPS_KEYWORDS_RE = re.compile(
 )
 
 CODE_EXEC_KEYWORDS_RE = re.compile(
-    r"\b(hitung|kalkulasi|hitunglah|jalankan\s+python|eksekusi\s+kode|jalankan\s+skrip|"
-    r"statistik|standar\s+deviasi|regresi|matriks|faktorial|bilangan\s+prima|grafik\s+plot|"
-    r"olah\s+data|analisis\s+angka)\b",
+    r"\b(jalankan\s+python|eksekusi\s+kode|jalankan\s+skrip|standar\s+deviasi|regresi\s+linier)\b",
     re.IGNORECASE,
 )
 
@@ -289,25 +298,44 @@ def is_image_generation_request(
     return False
 
 
+# Models that support server-side Google Search / URL Context / Maps grounding tools
+TOOL_CAPABLE_MODELS = {
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "gemini-3.5-flash-lite",
+}
+
+
 def select_builtin_tools(
     user_text: str,
     mode: str = "general",
     web_search: bool = True,
     user_location: Optional[Dict[str, float]] = None,
     has_binary_attachments: bool = False,
+    model: str = "gemini-4-hydrogen",
 ) -> List[Dict[str, Any]]:
     """
-    Build the interaction-scoped `tools` list for Gemini Interactions API.
-    Combines `google_search`, `url_context`, `google_maps`, and `code_execution` safely.
+    Build the interaction-scoped `tools` list ONLY when the user's prompt genuinely needs
+    live web search, URL reading, Maps, or Python execution.
+    Never attaches `google_search` blindly to casual chat ("halo", "p", coding, writing) so
+    Free-Tier API keys never burn or trip shared search-grounding rate limits!
     """
+    if model and model not in TOOL_CAPABLE_MODELS:
+        return []
+
     txt = (user_text or "").strip()
+    if len(txt) < 4 and mode != "search":
+        return []
+
     tools: List[Dict[str, Any]] = []
 
     has_url = bool(URL_REGEX.search(txt))
     wants_maps = bool(MAPS_KEYWORDS_RE.search(txt)) or (mode == "search" and bool(user_location))
     wants_code_exec = bool(CODE_EXEC_KEYWORDS_RE.search(txt))
+    wants_live_web = bool(WEB_SEARCH_INTENT_RE.search(txt)) or mode == "search"
 
-    if web_search or mode == "search" or has_url or wants_maps:
+    if web_search and (wants_live_web or has_url or wants_maps):
         tools.append({"type": "google_search"})
 
     if has_url:
@@ -326,6 +354,89 @@ def select_builtin_tools(
         tools.append({"type": "code_execution"})
 
     return tools
+
+
+def _fetch_free_web_fallback_context(user_text: str) -> tuple[str, List[Dict[str, str]]]:
+    """
+    Zero-API-Key Free Web & URL Context fallback used when Google AI Studio Free-Tier
+    `google_search` / `url_context` grounding tool quota is exhausted (HTTP 429/403).
+    Fetches direct URL text or DuckDuckGo Lite search snippets so Bintang AI stays real-time!
+    """
+    txt = (user_text or "").strip()
+    citations: List[Dict[str, str]] = []
+    snippets: List[str] = []
+    ctx = ssl.create_default_context()
+
+    # 1. Direct URL reading if user pasted a link
+    urls = URL_REGEX.findall(txt)
+    for u in urls[:2]:
+        try:
+            req = urllib.request.Request(
+                url=u,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; BintangAI/2.0)"},
+            )
+            with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
+                raw_html = resp.read(160_000).decode("utf-8", errors="replace")
+            title_m = re.search(r"<title[^>]*>([\s\S]*?)</title>", raw_html, re.IGNORECASE)
+            page_title = html.unescape(title_m.group(1).strip())[:100] if title_m else u
+            cleaned = re.sub(r"<(?:script|style|noscript)[\s\S]*?</(?:script|style|noscript)>", " ", raw_html, flags=re.IGNORECASE)
+            cleaned = html.unescape(re.sub(r"<[^>]+>", " ", cleaned))
+            cleaned = re.sub(r"\s+", " ", cleaned).strip()[:3500]
+            if cleaned:
+                snippets.append(f"[Isi Halaman {u} — {page_title}]:\n{cleaned}")
+                citations.append({"title": page_title, "url": u})
+        except Exception:
+            continue
+
+    # 2. Live Web Search snippets via DuckDuckGo HTML if search intent
+    if not snippets and len(txt) >= 4:
+        try:
+            q_enc = urllib.parse.quote_plus(txt[:140])
+            ddg_url = f"https://html.duckduckgo.com/html/?q={q_enc}"
+            req = urllib.request.Request(
+                url=ddg_url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
+                ddg_html = resp.read(180_000).decode("utf-8", errors="replace")
+
+            link_matches = re.findall(
+                r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>',
+                ddg_html,
+                re.IGNORECASE,
+            )
+            snip_matches = re.findall(
+                r'<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)</a>',
+                ddg_html,
+                re.IGNORECASE,
+            )
+            for idx, (raw_href, raw_title) in enumerate(link_matches[:5]):
+                real_url = raw_href
+                uddg_m = re.search(r"uddg=([^&]+)", raw_href)
+                if uddg_m:
+                    real_url = urllib.parse.unquote(uddg_m.group(1))
+                clean_t = html.unescape(re.sub(r"<[^>]+>", "", raw_title)).strip()
+                clean_s = (
+                    html.unescape(re.sub(r"<[^>]+>", "", snip_matches[idx])).strip()
+                    if idx < len(snip_matches)
+                    else ""
+                )
+                if real_url.startswith(("http://", "https://")) and clean_t:
+                    citations.append({"title": clean_t[:100], "url": real_url})
+                    snippets.append(f"- {clean_t} ({real_url}): {clean_s}")
+        except Exception:
+            pass
+
+    if not snippets:
+        return "", []
+    context_block = (
+        "[Referensi Web Real-Time Terbaru untuk Menjawab Pertanyaan Pengguna:]\n"
+        + "\n".join(snippets)
+    )
+    return context_block, citations
 
 
 def _tool_status_label(step_type: str) -> Optional[str]:
@@ -378,10 +489,11 @@ def _stream_via_sdk(
     )
     kwargs: Dict[str, Any] = {
         "model": model,
-        "system_instruction": system_instruction,
         "input": input_payload,
         "stream": True,
     }
+    if system_instruction:
+        kwargs["system_instruction"] = system_instruction
     if previous_interaction_id:
         kwargs["previous_interaction_id"] = previous_interaction_id
     if tools:
@@ -461,10 +573,11 @@ def _stream_via_rest(
     """Stream interaction directly from Gemini Interactions API v1beta SSE endpoint."""
     body: Dict[str, Any] = {
         "model": model,
-        "system_instruction": system_instruction,
         "input": input_payload,
         "stream": True,
     }
+    if system_instruction:
+        body["system_instruction"] = system_instruction
     if previous_interaction_id:
         body["previous_interaction_id"] = previous_interaction_id
     if tools:
@@ -823,14 +936,26 @@ def _generate_image_turn(
     final_id: Optional[str] = None
     final_tokens: Optional[int] = None
 
-    for dir_model in ("gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+    for dir_model in (
+        "gemini-3.5-flash-lite",
+        "gemini-4-hydrogen",
+        "gemini-3.1-flash-lite",
+        "gemma-4-31b-it",
+        "gemma-4-26b-a4b-it",
+    ):
         try:
+            is_gemma_dir = dir_model.startswith("gemma-")
+            dir_prompt_txt = (
+                f"{director_sys}\n\nPermintaan gambar dari {user_name}: {prompt_clean}"
+                if is_gemma_dir
+                else f"Permintaan gambar dari {user_name}: {prompt_clean}"
+            )
             for ev in fallback_runner(
                 api_key=api_key,
                 model=dir_model,
-                system_instruction=director_sys,
+                system_instruction="" if is_gemma_dir else director_sys,
                 input_payload=build_multimodal_input(
-                    f"Permintaan gambar dari {user_name}: {prompt_clean}",
+                    dir_prompt_txt,
                     attachments=attachments,
                     user_name=user_name,
                 ),
@@ -946,12 +1071,15 @@ def _generate_image_turn(
     yield {"type": "completed", "interaction_id": final_id, "total_tokens": final_tokens}
 
 
+# Prioritized Free-Tier & High-Availability Failover Order
+# Includes Gemma 4 open-weights models which have independent, generous Free-Tier quota pools!
 FALLBACK_MODEL_ORDER = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-4-neon",
     "gemini-4-hydrogen",
-    "gemini-4-carbon",
+    "gemma-4-31b-it",
+    "gemma-4-26b-a4b-it",
+    "gemini-4-neon",
 ]
 
 
@@ -1028,41 +1156,111 @@ def stream_bintang_response(
         not _is_text_attachment(a.get("name", ""), a.get("mime_type", ""))
         for a in (attachments or [])
     )
-    active_tools = select_builtin_tools(
+    initial_tools = select_builtin_tools(
         user_text=user_text,
         mode=mode,
         web_search=web_search,
         user_location=user_location,
         has_binary_attachments=has_binary_att,
+        model=primary_model,
     )
     runner = _stream_via_sdk if HAS_GENAI_SDK else _stream_via_rest
 
     yield {"type": "start", "model": primary_model, "engine": get_engine_name()}
 
     last_error_message = "Server Gemini sedang sibuk. Silakan coba beberapa saat lagi."
+    tools_disabled_due_to_quota = False
+    injected_web_context = ""
+    injected_web_citations: List[Dict[str, str]] = []
+
+    def prepare_call_for_model(target_model: str, use_prev: Optional[str], allow_tools: bool) -> tuple[str, Any, Optional[List[Dict[str, Any]]]]:
+        eff_text = (
+            f"{injected_web_context}\n\nPertanyaan Pengguna:\n{user_text}"
+            if injected_web_context
+            else user_text
+        )
+        fallback_hist = prior_messages if (not use_prev and prior_messages) else None
+        is_gemma = target_model.startswith("gemma-")
+        if is_gemma:
+            # Gemma models work most reliably statelessly with persona prepended into text input
+            gemma_text = f"[Instruksi Sistem Bintang AI:]\n{system_instruction}\n\n---\n\n{eff_text}"
+            inp = build_multimodal_input(
+                user_text=gemma_text,
+                attachments=attachments,
+                prior_messages_fallback=prior_messages,
+                user_name=user_name,
+            )
+            return ("", inp, None)
+
+        inp = build_multimodal_input(
+            user_text=eff_text,
+            attachments=attachments,
+            prior_messages_fallback=fallback_hist,
+            user_name=user_name,
+        )
+        m_tools = (
+            select_builtin_tools(
+                user_text=user_text,
+                mode=mode,
+                web_search=web_search,
+                user_location=user_location,
+                has_binary_attachments=has_binary_att,
+                model=target_model,
+            )
+            if (allow_tools and not tools_disabled_due_to_quota)
+            else []
+        )
+        return (system_instruction, inp, m_tools or None)
+
+    def stream_with_deferred_switch(
+        target_model: str,
+        is_fallback: bool,
+        sys_inst: str,
+        inp_payload: Any,
+        prev_id: Optional[str],
+        m_tools: Optional[List[Dict[str, Any]]],
+    ) -> Generator[Dict[str, Any], None, bool]:
+        """Run stream and emit `model_switched` ONLY after the fallback model actually succeeds!"""
+        announced_switch = False
+        got_output = False
+        for ev in runner(
+            api_key=api_key,
+            model=target_model,
+            system_instruction=sys_inst,
+            input_payload=inp_payload,
+            previous_interaction_id=prev_id,
+            tools=m_tools,
+        ):
+            if ev.get("type") in ("delta", "image"):
+                got_output = True
+                if is_fallback and not announced_switch:
+                    announced_switch = True
+                    yield {"type": "model_switched", "model": target_model}
+            yield ev
+        if got_output and injected_web_citations:
+            yield {"type": "citations", "citations": injected_web_citations[:8]}
+        return got_output
 
     for idx, active_model in enumerate(candidate_models):
-        use_prev_id = previous_interaction_id if idx == 0 else None
-        fallback_history = prior_messages if (not use_prev_id and prior_messages) else None
-        input_payload = build_multimodal_input(
-            user_text=user_text,
-            attachments=attachments,
-            prior_messages_fallback=fallback_history,
-            user_name=user_name,
+        if idx > 0:
+            # Brief pause so rapid failovers don't trip per-second burst limiters
+            time.sleep(0.35)
+
+        is_gemma = active_model.startswith("gemma-")
+        use_prev_id = previous_interaction_id if (idx == 0 and not is_gemma) else None
+        sys_inst, input_payload, model_tools = prepare_call_for_model(
+            active_model, use_prev_id, allow_tools=bool(initial_tools)
         )
 
         emitted_any_delta = False
         try:
-            if idx > 0:
-                yield {"type": "model_switched", "model": active_model}
-
-            for ev in runner(
-                api_key=api_key,
-                model=active_model,
-                system_instruction=system_instruction,
-                input_payload=input_payload,
-                previous_interaction_id=use_prev_id,
-                tools=active_tools or None,
+            for ev in stream_with_deferred_switch(
+                target_model=active_model,
+                is_fallback=(idx > 0),
+                sys_inst=sys_inst,
+                inp_payload=input_payload,
+                prev_id=use_prev_id,
+                m_tools=model_tools,
             ):
                 if ev.get("type") in ("delta", "image"):
                     emitted_any_delta = True
@@ -1085,27 +1283,24 @@ def stream_bintang_response(
                 pass
             clean_msg = _scrub_secret(parsed_msg or str(http_err), api_key)
 
-            # Case A: Expired previous_interaction_id OR unsupported tool combo (400/404) -> retry statelessly & safely
-            if (use_prev_id or active_tools) and not emitted_any_delta and http_err.code in (400, 404):
+            # CRITICAL FIX: If built-in tools (`google_search` / `maps` / `url_context`) caused 429/403/400
+            # or `previous_interaction_id` expired, strip tools (+ fetch free web snippets if needed)
+            # and IMMEDIATELY retry the SAME user-selected model with `tools=None`!
+            if (use_prev_id or model_tools) and not emitted_any_delta and http_err.code in (400, 403, 404, 429):
+                if model_tools:
+                    tools_disabled_due_to_quota = True
+                    if not injected_web_context:
+                        yield {"type": "tool_status", "label": "🌐 Mengambil referensi web terbaru…"}
+                        injected_web_context, injected_web_citations = _fetch_free_web_fallback_context(user_text)
                 try:
-                    retry_input = build_multimodal_input(
-                        user_text=user_text,
-                        attachments=attachments,
-                        prior_messages_fallback=prior_messages,
-                        user_name=user_name,
-                    )
-                    retry_tools = (
-                        [{"type": "google_search"}]
-                        if (active_tools and web_search and "tool" not in clean_msg.lower())
-                        else None
-                    )
-                    for ev in runner(
-                        api_key=api_key,
-                        model=active_model,
-                        system_instruction=system_instruction,
-                        input_payload=retry_input,
-                        previous_interaction_id=None,
-                        tools=retry_tools,
+                    r_sys, r_inp, _ = prepare_call_for_model(active_model, None, allow_tools=False)
+                    for ev in stream_with_deferred_switch(
+                        target_model=active_model,
+                        is_fallback=(idx > 0),
+                        sys_inst=r_sys,
+                        inp_payload=r_inp,
+                        prev_id=None,
+                        m_tools=None,
                     ):
                         if ev.get("type") in ("delta", "image"):
                             emitted_any_delta = True
@@ -1118,21 +1313,26 @@ def stream_bintang_response(
                     except Exception:
                         pass
                     clean_retry = _scrub_secret(retry_body or str(retry_http_err), api_key)
-                    if not emitted_any_delta and _is_transient_capacity_error(clean_retry, retry_http_err.code):
+                    if not emitted_any_delta and (
+                        _is_transient_capacity_error(clean_retry, retry_http_err.code)
+                        or retry_http_err.code in (400, 404)
+                    ):
                         last_error_message = _friendly_api_error(clean_retry, status_code=retry_http_err.code)
                         continue
                     yield {"type": "error", "message": _friendly_api_error(clean_retry, status_code=retry_http_err.code)}
                     return
                 except Exception as retry_exc:
                     clean_retry = _scrub_secret(str(retry_exc), api_key)
-                    if not emitted_any_delta and _is_transient_capacity_error(clean_retry):
+                    if not emitted_any_delta:
                         last_error_message = _friendly_api_error(clean_retry)
                         continue
                     yield {"type": "error", "message": _friendly_api_error(clean_retry)}
                     return
 
-            # Case B: High demand / 503 / 429 overload -> seamlessly try next Gemini model!
-            if not emitted_any_delta and _is_transient_capacity_error(clean_msg, http_err.code):
+            # High demand / 503 / 429 / model unsupported -> seamlessly try next Free-Tier model (including Gemma 4!)
+            if not emitted_any_delta and (
+                _is_transient_capacity_error(clean_msg, http_err.code) or http_err.code in (400, 404)
+            ):
                 last_error_message = _friendly_api_error(clean_msg, status_code=http_err.code)
                 continue
 
@@ -1146,31 +1346,21 @@ def stream_bintang_response(
             err_str = str(exc)
             clean_msg = _scrub_secret(err_str, api_key)
 
-            if (
-                (use_prev_id or active_tools)
-                and not emitted_any_delta
-                and (
-                    "not found" in err_str.lower()
-                    or "previous_interaction_id" in err_str.lower()
-                    or "404" in err_str
-                    or "400" in err_str
-                    or "tool" in err_str.lower()
-                )
-            ):
+            if (use_prev_id or model_tools) and not emitted_any_delta:
+                if model_tools:
+                    tools_disabled_due_to_quota = True
+                    if not injected_web_context:
+                        yield {"type": "tool_status", "label": "🌐 Mengambil referensi web terbaru…"}
+                        injected_web_context, injected_web_citations = _fetch_free_web_fallback_context(user_text)
                 try:
-                    retry_input = build_multimodal_input(
-                        user_text=user_text,
-                        attachments=attachments,
-                        prior_messages_fallback=prior_messages,
-                        user_name=user_name,
-                    )
-                    for ev in runner(
-                        api_key=api_key,
-                        model=active_model,
-                        system_instruction=system_instruction,
-                        input_payload=retry_input,
-                        previous_interaction_id=None,
-                        tools=None,
+                    r_sys, r_inp, _ = prepare_call_for_model(active_model, None, allow_tools=False)
+                    for ev in stream_with_deferred_switch(
+                        target_model=active_model,
+                        is_fallback=(idx > 0),
+                        sys_inst=r_sys,
+                        inp_payload=r_inp,
+                        prev_id=None,
+                        m_tools=None,
                     ):
                         if ev.get("type") in ("delta", "image"):
                             emitted_any_delta = True
@@ -1178,13 +1368,15 @@ def stream_bintang_response(
                     return
                 except Exception as retry_exc:
                     clean_retry = _scrub_secret(str(retry_exc), api_key)
-                    if not emitted_any_delta and _is_transient_capacity_error(clean_retry):
+                    if not emitted_any_delta:
                         last_error_message = _friendly_api_error(clean_retry)
                         continue
                     yield {"type": "error", "message": _friendly_api_error(clean_retry)}
                     return
 
-            if not emitted_any_delta and _is_transient_capacity_error(clean_msg):
+            if not emitted_any_delta and (
+                _is_transient_capacity_error(clean_msg) or "400" in clean_msg or "404" in clean_msg
+            ):
                 last_error_message = _friendly_api_error(clean_msg)
                 continue
 

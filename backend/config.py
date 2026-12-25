@@ -29,13 +29,37 @@ except OSError:
     DATA_DIR = Path("/tmp/bintang_ai_data")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-# Current supported Gemini models (Gemini 4 & 3.5 generation)
+# Current supported Gemini & Gemma 4 models (Optimized for both Free Tier & Paid Tier)
 SUPPORTED_MODELS: List[Dict[str, str]] = [
     {
         "id": "gemini-4-hydrogen",
         "name": "Gemini 4 Hydrogen",
         "badge": "Default • Cepat & Cerdas",
         "description": "Keseimbangan terbaik antara kecepatan real-time, penalaran cerdas, dan pemahaman multimodal.",
+    },
+    {
+        "id": "gemini-3.5-flash-lite",
+        "name": "Gemini 3.5 Flash-Lite",
+        "badge": "Kuota Besar & Ultra Cepat",
+        "description": "Respons sangat cepat, hemat kuota Free Tier, dan stabil saat trafik padat.",
+    },
+    {
+        "id": "gemini-3.1-flash-lite",
+        "name": "Gemini 3.1 Flash-Lite",
+        "badge": "Super Ringan & Hemat Kuota",
+        "description": "Model paling ringan dengan ketersediaan kuota tinggi untuk percakapan instan.",
+    },
+    {
+        "id": "gemma-4-31b-it",
+        "name": "Gemma 4 (31B)",
+        "badge": "Kuota Free-Tier Ekstra Besar",
+        "description": "Model open-weights generasi ke-4 dengan kuota harian Free Tier terpisah yang sangat lega.",
+    },
+    {
+        "id": "gemma-4-26b-a4b-it",
+        "name": "Gemma 4 MoE (26B)",
+        "badge": "Kilat & Bebas Limit",
+        "description": "Model MoE super cepat dengan kuota Free Tier terpisah untuk chat tanpa hambatan.",
     },
     {
         "id": "gemini-4-neon",
@@ -48,18 +72,6 @@ SUPPORTED_MODELS: List[Dict[str, str]] = [
         "name": "Gemini 4 Carbon",
         "badge": "Frontier Coding & Reasoning",
         "description": "Model penalaran terkuat untuk arsitektur software, debugging sulit, matematika, dan sains.",
-    },
-    {
-        "id": "gemini-3.5-flash-lite",
-        "name": "Gemini 3.5 Flash-Lite",
-        "badge": "Ultra Cepat & Stabil",
-        "description": "Respons sangat cepat, ringan, dan stabil bahkan saat trafik server sedang padat.",
-    },
-    {
-        "id": "gemini-3.1-flash-lite",
-        "name": "Gemini 3.1 Flash-Lite",
-        "badge": "Super Ringan",
-        "description": "Model paling ringan dengan ketersediaan tinggi untuk percakapan instan.",
     },
 ]
 
