@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import base64
 import json
+import random
 import re
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from typing import Any, Dict, Generator, List, Optional
 
 from .config import (
@@ -578,6 +581,83 @@ def _stream_via_rest(
     }
 
 
+def _detect_raster_mime(raw_bytes: bytes) -> Optional[tuple[str, str]]:
+    """Verify genuine binary raster image magic headers (never accept HTML/JSON error bodies)."""
+    if not raw_bytes or len(raw_bytes) < 2048:
+        return None
+    if raw_bytes[:3] == b"\xff\xd8\xff":
+        return ("image/jpeg", "jpg")
+    if raw_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        return ("image/png", "png")
+    if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return ("image/webp", "webp")
+    return None
+
+
+def _sanitize_and_validate_svg(svg_xml: str, fallback_title: str) -> str:
+    """
+    Strictly validate SVG XML using ElementTree so iOS Safari / Chrome `<img>` NEVER fails with `[?]`.
+    Repairs missing namespaces & bare ampersands, or returns a guaranteed-valid cosmic vector poster.
+    """
+    cleaned = (svg_xml or "").strip()
+    if cleaned:
+        if "xmlns=" not in cleaned[:260]:
+            cleaned = cleaned.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+        if "xlink:href" in cleaned and "xmlns:xlink" not in cleaned[:320]:
+            cleaned = cleaned.replace(
+                "<svg", '<svg xmlns:xlink="http://www.w3.org/1999/xlink"', 1
+            )
+        # Escape bare ampersands that aren't valid XML entities
+        cleaned = re.sub(
+            r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)", "&amp;", cleaned
+        )
+        try:
+            ET.fromstring(cleaned.encode("utf-8"))
+            return cleaned
+        except ET.ParseError:
+            pass
+
+    # Deterministic 100%-valid XML fallback poster if LLM produced malformed SVG tags
+    safe_title = (
+        (fallback_title or "Bintang AI Visual")[:54]
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050816"/>
+      <stop offset="50%" stop-color="#0f1b3d"/>
+      <stop offset="100%" stop-color="#2e1065"/>
+    </linearGradient>
+    <linearGradient id="acc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00d2ff"/>
+      <stop offset="50%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="45%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="512" cy="430" r="420" fill="url(#glow)"/>
+  <circle cx="210" cy="210" r="3" fill="#e0f2fe" opacity="0.8"/>
+  <circle cx="820" cy="180" r="4" fill="#c084fc" opacity="0.85"/>
+  <circle cx="760" cy="740" r="3" fill="#38bdf8" opacity="0.75"/>
+  <circle cx="240" cy="790" r="3.5" fill="#818cf8" opacity="0.7"/>
+  <g transform="translate(512,410)">
+    <polygon points="0,-150 42,-42 150,0 42,42 0,150 -42,42 -150,0 -42,-42" fill="url(#acc)"/>
+    <circle cx="0" cy="0" r="22" fill="#ffffff"/>
+  </g>
+  <rect x="112" y="650" width="800" height="170" rx="28" fill="#0b132b" fill-opacity="0.76" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="2"/>
+  <text x="512" y="718" text-anchor="middle" fill="#38bdf8" font-family="sans-serif" font-size="24" font-weight="700" letter-spacing="3">BINTANG AI STUDIO</text>
+  <text x="512" y="772" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="30" font-weight="700">{safe_title}</text>
+</svg>"""
+
+
 def _generate_image_turn(
     api_key: str,
     user_text: str,
@@ -586,11 +666,14 @@ def _generate_image_turn(
     language_pref: str,
 ) -> Generator[Dict[str, Any], None, None]:
     """
-    Generate or edit images using Gemini Nano Banana models (`gemini-3.1-flash-lite-image`,
-    `gemini-nano-banana-2.1`), with automatic high-detail SVG Vector Artwork fallback
-    so Free-Tier Google AI Studio keys ALWAYS receive a downloadable visual artwork!
+    3-Layer Bulletproof Image Generation & Editing Pipeline:
+      Layer 1: Official Gemini Nano Banana (`gemini-nano-banana-2.1`, `gemini-3.1-flash-lite-image`).
+      Layer 2: Free-Tier AI Photo/Illustration Engine — Gemini 4 acts as Multimodal Art Director
+               (understanding user prompt + any attached reference photo) and renders a genuine
+               1024x1024 JPEG/PNG raster image via Flux diffusion, verified by binary magic headers.
+      Layer 3: Strict XML-validated SVG vector poster (guaranteed valid on iOS Safari & Chrome).
     """
-    yield {"type": "tool_status", "label": "🎨 Sedang membuat gambar dengan Gemini Nano Banana…"}
+    yield {"type": "tool_status", "label": "🎨 Sedang melukis gambar beresolusi tinggi…"}
 
     img_input_blocks: List[Dict[str, Any]] = []
     for att in attachments or []:
@@ -605,46 +688,96 @@ def _generate_image_turn(
 
     prompt_clean = (user_text or "Buatkan ilustrasi kreatif").strip()
     if img_input_blocks:
-        nano_input: Any = img_input_blocks + [{"type": "text", "text": prompt_clean}]
+        nano_input: Any = [{"type": "text", "text": prompt_clean}] + img_input_blocks
     else:
         nano_input = prompt_clean
 
-    # 1. Attempt native Gemini Nano Banana image models via v1beta Interactions REST
     ctx = ssl.create_default_context()
-    for img_model in IMAGE_MODELS:
-        try:
-            body: Dict[str, Any] = {
-                "model": img_model,
-                "input": nano_input,
-                "response_modalities": ["text", "image"],
-            }
-            req = urllib.request.Request(
-                url=INTERACTIONS_REST_URL,
-                data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                method="POST",
-                headers={
-                    "x-goog-api-key": api_key,
-                    "Content-Type": "application/json; charset=utf-8",
-                    "Api-Revision": API_REVISION_HEADER,
-                },
-            )
-            with urllib.request.urlopen(req, timeout=75, context=ctx) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
 
-            found_images: List[Dict[str, str]] = []
-            found_texts: List[str] = []
-            for st in payload.get("steps") or []:
-                if st.get("type") == "model_output":
-                    for cb in st.get("content") or []:
-                        if cb.get("type") == "image" and cb.get("data"):
-                            found_images.append(
-                                {
-                                    "mime_type": cb.get("mime_type") or "image/png",
-                                    "data": cb["data"],
-                                }
-                            )
-                        elif cb.get("type") == "text" and cb.get("text"):
-                            found_texts.append(cb["text"])
+    # ------------------------------------------------------------------
+    # LAYER 1: Official Gemini Nano Banana Image Models (Interactions API)
+    # ------------------------------------------------------------------
+    ordered_nano_models = [
+        "gemini-nano-banana-2.1",
+        "gemini-3.1-flash-lite-image",
+        "gemini-3.1-flash-image",
+    ]
+    for img_model in ordered_nano_models:
+        try:
+            if HAS_GENAI_SDK:
+                client = google_genai_sdk.Client(
+                    api_key=api_key,
+                    http_options={"api_version": "v1beta"},
+                )
+                inter = client.interactions.create(model=img_model, input=nano_input)
+                found_images: List[Dict[str, str]] = []
+                found_texts: List[str] = []
+                out_img = getattr(inter, "output_image", None)
+                if out_img and getattr(out_img, "data", None):
+                    found_images.append(
+                        {
+                            "mime_type": getattr(out_img, "mime_type", None) or "image/png",
+                            "data": out_img.data,
+                        }
+                    )
+                for st in getattr(inter, "steps", None) or []:
+                    if getattr(st, "type", None) == "model_output":
+                        for cb in getattr(st, "content", None) or []:
+                            cb_type = getattr(cb, "type", None)
+                            if cb_type == "image" and getattr(cb, "data", None) and not found_images:
+                                found_images.append(
+                                    {
+                                        "mime_type": getattr(cb, "mime_type", None) or "image/png",
+                                        "data": cb.data,
+                                    }
+                                )
+                            elif cb_type == "text" and getattr(cb, "text", None):
+                                found_texts.append(cb.text)
+                inter_id = getattr(inter, "id", None)
+                usage_obj = getattr(inter, "usage", None)
+                tok_count = getattr(usage_obj, "total_tokens", None) if usage_obj else None
+            else:
+                body: Dict[str, Any] = {
+                    "model": img_model,
+                    "input": nano_input,
+                }
+                req = urllib.request.Request(
+                    url=INTERACTIONS_REST_URL,
+                    data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                    method="POST",
+                    headers={
+                        "x-goog-api-key": api_key,
+                        "Content-Type": "application/json; charset=utf-8",
+                        "Api-Revision": API_REVISION_HEADER,
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=45, context=ctx) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+
+                found_images = []
+                found_texts = []
+                out_img_dict = payload.get("output_image")
+                if isinstance(out_img_dict, dict) and out_img_dict.get("data"):
+                    found_images.append(
+                        {
+                            "mime_type": out_img_dict.get("mime_type") or "image/png",
+                            "data": out_img_dict["data"],
+                        }
+                    )
+                for st in payload.get("steps") or []:
+                    if st.get("type") == "model_output":
+                        for cb in st.get("content") or []:
+                            if cb.get("type") == "image" and cb.get("data") and not found_images:
+                                found_images.append(
+                                    {
+                                        "mime_type": cb.get("mime_type") or "image/png",
+                                        "data": cb["data"],
+                                    }
+                                )
+                            elif cb.get("type") == "text" and cb.get("text"):
+                                found_texts.append(cb["text"])
+                inter_id = payload.get("id")
+                tok_count = (payload.get("usage") or {}).get("total_tokens")
 
             if found_images:
                 yield {"type": "model_switched", "model": img_model}
@@ -660,90 +793,157 @@ def _generate_image_turn(
                 if not caption:
                     caption = (
                         f"✨ Berikut hasil gambar untuk **\"{prompt_clean}\"**! "
-                        "Kamu bisa mengunduhnya langsung lewat tombol **Unduh PNG** di bawah gambar."
+                        "Ketuk tombol **Unduh Gambar** di bawah gambar untuk menyimpannya ke HP/perangkatmu."
                     )
                 yield {"type": "delta", "text": caption}
                 yield {
                     "type": "completed",
-                    "interaction_id": payload.get("id"),
-                    "total_tokens": (payload.get("usage") or {}).get("total_tokens"),
+                    "interaction_id": inter_id,
+                    "total_tokens": tok_count,
                 }
                 return
         except Exception:
             continue
 
-    # 2. Bulletproof Free-Tier Fallback: High-Craft SVG Vector Artwork rendered as visual image
+    # ------------------------------------------------------------------
+    # LAYER 2: Free-Tier AI Photo / Illustration Raster Engine (Flux + Gemini 4 Art Director)
+    # ------------------------------------------------------------------
     yield {
         "type": "tool_status",
-        "label": "🎨 Merancang ilustrasi visual resolusi tinggi (Mode Free-Tier)…",
+        "label": "🎨 Merender foto/ilustrasi AI beresolusi tinggi…",
     }
-    svg_sys = (
-        "Kamu adalah desainer grafis & ilustrator vektor kelas dunia di Bintang AI. "
-        "Tugasmu membuat ilustrasi/logo/poster/kartu ucapan SVG yang SANGAT INDAH, detail, modern, "
-        "kaya gradasi warna (`linearGradient`, `radialGradient`, efek glow, bayangan halus, komposisi artistik, "
-        "dan tipografi rapi jika diminta poster/logo/kartu ucapan). "
-        "WAJIB keluarkan tepat SATU tag `<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\" width=\"1024\" height=\"1024\">...</svg>` "
-        "yang utuh dan valid (tanpa gambar eksternal), lalu setelah `</svg>` tuliskan 2 kalimat ramah menjelaskan desainnya."
+    director_sys = (
+        "You are Bintang AI's Multimodal Art Director. Convert the user's request (and any attached reference image) "
+        "into a vivid, high-detail English image generation prompt (max 55 words, describing subjects, facial expressions, "
+        "wardrobe, lighting, camera/art style, aesthetic quality) AND a warm 2-sentence caption in Bahasa Indonesia. "
+        "Return ONLY valid JSON: {\"en_prompt\": \"...\", \"id_caption\": \"...\"}"
     )
-    svg_prompt = f"Buatkan karya visual SVG berkualitas tinggi sesuai permintaan {user_name}: {prompt_clean}"
     fallback_runner = _stream_via_sdk if HAS_GENAI_SDK else _stream_via_rest
-
-    raw_chunks: List[str] = []
+    director_chunks: List[str] = []
     final_id: Optional[str] = None
     final_tokens: Optional[int] = None
-    for fallback_m in ("gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+
+    for dir_model in ("gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+        try:
+            for ev in fallback_runner(
+                api_key=api_key,
+                model=dir_model,
+                system_instruction=director_sys,
+                input_payload=build_multimodal_input(
+                    f"Permintaan gambar dari {user_name}: {prompt_clean}",
+                    attachments=attachments,
+                    user_name=user_name,
+                ),
+            ):
+                if ev.get("type") == "delta":
+                    director_chunks.append(ev.get("text", ""))
+                elif ev.get("type") == "completed":
+                    final_id = ev.get("interaction_id")
+                    final_tokens = ev.get("total_tokens")
+            if director_chunks:
+                break
+        except Exception:
+            director_chunks.clear()
+            continue
+
+    en_prompt = prompt_clean
+    id_caption = (
+        f"✨ Berikut hasil gambar untuk **\"{prompt_clean}\"**! "
+        "Ketuk tombol **Unduh Gambar** di bawah gambar untuk menyimpannya ke galeri/perangkatmu."
+    )
+    raw_dir = "".join(director_chunks).strip()
+    if raw_dir:
+        json_match = re.search(r"\{[\s\S]*\}", raw_dir)
+        if json_match:
+            try:
+                parsed_dir = json.loads(json_match.group(0))
+                if isinstance(parsed_dir, dict):
+                    if parsed_dir.get("en_prompt"):
+                        en_prompt = str(parsed_dir["en_prompt"]).strip()[:380]
+                    if parsed_dir.get("id_caption"):
+                        id_caption = str(parsed_dir["id_caption"]).strip()
+            except Exception:
+                pass
+
+    seed = random.randint(1000, 999999)
+    encoded_p = urllib.parse.quote(en_prompt, safe="")
+    raster_urls = [
+        f"https://image.pollinations.ai/prompt/{encoded_p}?width=1024&height=1024&seed={seed}&nologo=true&model=flux",
+        f"https://image.pollinations.ai/prompt/{encoded_p}?width=768&height=768&seed={seed}&nologo=true",
+    ]
+
+    for r_url in raster_urls:
+        try:
+            img_req = urllib.request.Request(
+                url=r_url,
+                method="GET",
+                headers={
+                    "User-Agent": "Mozilla/5.0 (compatible; BintangAI/2.0)",
+                    "Accept": "image/jpeg,image/png,image/webp,image/*,*/*;q=0.8",
+                },
+            )
+            with urllib.request.urlopen(img_req, timeout=28, context=ctx) as img_resp:
+                img_bytes = img_resp.read()
+
+            detected = _detect_raster_mime(img_bytes)
+            if detected:
+                r_mime, r_ext = detected
+                r_b64 = base64.b64encode(img_bytes).decode("ascii")
+                yield {
+                    "type": "image",
+                    "mime_type": r_mime,
+                    "data": r_b64,
+                    "name": f"bintang_ai_gambar.{r_ext}",
+                }
+                yield {"type": "delta", "text": id_caption}
+                yield {
+                    "type": "completed",
+                    "interaction_id": final_id,
+                    "total_tokens": final_tokens,
+                }
+                return
+        except Exception:
+            continue
+
+    # ------------------------------------------------------------------
+    # LAYER 3: Strict XML-Validated SVG Poster (Offline / Ultimate Fallback)
+    # ------------------------------------------------------------------
+    svg_sys = (
+        "Buat SATU ilustrasi SVG ringkas & valid (maksimal 60 elemen XML, pastikan semua tag tertutup sempurna "
+        "dan jangan gunakan `&` tanpa `&amp;` atau `xlink:href`). "
+        "Gunakan `<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\" width=\"1024\" height=\"1024\">...</svg>`."
+    )
+    svg_chunks: List[str] = []
+    for fallback_m in ("gemini-3.5-flash-lite", "gemini-4-hydrogen"):
         try:
             for ev in fallback_runner(
                 api_key=api_key,
                 model=fallback_m,
                 system_instruction=svg_sys,
-                input_payload=build_multimodal_input(svg_prompt, attachments=attachments, user_name=user_name),
+                input_payload=f"Desain vektor SVG untuk: {prompt_clean}",
             ):
                 if ev.get("type") == "delta":
-                    raw_chunks.append(ev.get("text", ""))
-                elif ev.get("type") == "completed":
-                    final_id = ev.get("interaction_id")
-                    final_tokens = ev.get("total_tokens")
-            if raw_chunks:
+                    svg_chunks.append(ev.get("text", ""))
+            if svg_chunks:
                 break
         except Exception:
-            raw_chunks.clear()
+            svg_chunks.clear()
             continue
 
-    combined_svg_resp = "".join(raw_chunks)
-    svg_match = re.search(r"(<svg\b[\s\S]*?</svg>)", combined_svg_resp, re.IGNORECASE)
-    if svg_match:
-        svg_xml = svg_match.group(1).strip()
-        if "xmlns=" not in svg_xml[:200]:
-            svg_xml = svg_xml.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
-        svg_b64 = base64.b64encode(svg_xml.encode("utf-8")).decode("ascii")
-        yield {
-            "type": "image",
-            "mime_type": "image/svg+xml",
-            "data": svg_b64,
-            "name": "bintang_desain.svg",
-        }
-        # Strip raw SVG / code fences so user gets a clean caption below their rendered image
-        clean_caption = combined_svg_resp.replace(svg_match.group(0), "")
-        clean_caption = re.sub(r"```(?:svg|xml|html)?\s*```", "", clean_caption, flags=re.IGNORECASE).strip()
-        if not clean_caption:
-            clean_caption = (
-                f"✨ Berikut desain visual untuk **\"{prompt_clean}\"**! "
-                "Kamu bisa langsung menyimpannya sebagai **PNG** resolusi tinggi atau **SVG** menggunakan tombol di atas."
-            )
-        yield {"type": "delta", "text": clean_caption}
-        yield {"type": "completed", "interaction_id": final_id, "total_tokens": final_tokens}
-        return
+    combined_svg = "".join(svg_chunks)
+    svg_match = re.search(r"(<svg\b[\s\S]*?</svg>)", combined_svg, re.IGNORECASE)
+    raw_svg_candidate = svg_match.group(1) if svg_match else ""
+    valid_svg_xml = _sanitize_and_validate_svg(raw_svg_candidate, prompt_clean)
+    svg_b64 = base64.b64encode(valid_svg_xml.encode("utf-8")).decode("ascii")
 
-    # Ultimate text fallback if no SVG matched
-    if combined_svg_resp.strip():
-        yield {"type": "delta", "text": combined_svg_resp.strip()}
-        yield {"type": "completed", "interaction_id": final_id, "total_tokens": final_tokens}
-    else:
-        yield {
-            "type": "error",
-            "message": "Maaf, kuota pembuatan gambar sedang penuh. Silakan coba beberapa saat lagi.",
-        }
+    yield {
+        "type": "image",
+        "mime_type": "image/svg+xml",
+        "data": svg_b64,
+        "name": "bintang_desain.svg",
+    }
+    yield {"type": "delta", "text": id_caption}
+    yield {"type": "completed", "interaction_id": final_id, "total_tokens": final_tokens}
 
 
 FALLBACK_MODEL_ORDER = [

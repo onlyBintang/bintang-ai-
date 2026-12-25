@@ -526,8 +526,23 @@ export function exportToZip(title, markdownText) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. High-Res PNG Image Downloader (Supports both Raster & SVG Data URLs)
+// 5. Instant iOS/Android-Safe Image Downloader (Raster Binary + SVG Fallback)
 // ---------------------------------------------------------------------------
+function dataUrlToBlob(dataUrl) {
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(0, commaIdx);
+  const b64 = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = header.match(/data:([^;]+)/i);
+  const mime = mimeMatch ? mimeMatch[1].toLowerCase() : "image/png";
+  const binStr = atob(b64);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return { blob: new Blob([bytes], { type: mime }), mime };
+}
+
 export function downloadImageAsPng(dataUrl, baseFilename = "bintang_ai_gambar") {
   return new Promise((resolve, reject) => {
     if (!dataUrl) {
@@ -535,38 +550,83 @@ export function downloadImageAsPng(dataUrl, baseFilename = "bintang_ai_gambar") 
       return;
     }
     const cleanBase = slugifyFilename(baseFilename.replace(/\.\w+$/, ""), "bintang_ai_gambar");
-    if (dataUrl.startsWith("data:image/png")) {
-      const a = document.createElement("a");
-      a.href = dataUrl;
-      a.download = `${cleanBase}.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      resolve();
-      return;
-    }
 
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      const w = img.naturalWidth || 1024;
-      const h = img.naturalHeight || 1024;
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0, w, h);
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          reject(new Error("Gagal mengonversi gambar ke PNG."));
+    // Fast synchronous binary Blob download for PNG, JPEG, WEBP (100% reliable on iOS Safari!)
+    if (dataUrl.startsWith("data:image/") && !dataUrl.startsWith("data:image/svg")) {
+      try {
+        const parsed = dataUrlToBlob(dataUrl);
+        if (parsed) {
+          const ext = parsed.mime.includes("jpeg") || parsed.mime.includes("jpg")
+            ? "jpg"
+            : parsed.mime.includes("webp")
+            ? "webp"
+            : "png";
+          triggerBlobDownload(parsed.blob, `${cleanBase}.${ext}`);
+          resolve();
           return;
         }
-        triggerBlobDownload(blob, `${cleanBase}.png`);
-        resolve();
-      }, "image/png");
+      } catch (_) {}
+    }
+
+    // SVG data URL -> rasterize to PNG via Blob ObjectURL (no crossOrigin taint on iOS WebKit),
+    // with automatic direct .svg file fallback if WebKit blocks canvas rasterization.
+    let svgBlobInfo = null;
+    let srcToLoad = dataUrl;
+    let tempObjUrl = null;
+    if (dataUrl.startsWith("data:image/svg")) {
+      try {
+        svgBlobInfo = dataUrlToBlob(dataUrl);
+        if (svgBlobInfo) {
+          tempObjUrl = URL.createObjectURL(svgBlobInfo.blob);
+          srcToLoad = tempObjUrl;
+        }
+      } catch (_) {}
+    }
+
+    const cleanup = () => {
+      if (tempObjUrl) {
+        setTimeout(() => URL.revokeObjectURL(tempObjUrl), 500);
+      }
     };
-    img.onerror = () => reject(new Error("Gagal memuat gambar untuk diunduh."));
-    img.src = dataUrl;
+
+    const fallbackDownloadSvg = () => {
+      cleanup();
+      if (svgBlobInfo) {
+        triggerBlobDownload(svgBlobInfo.blob, `${cleanBase}.svg`);
+        resolve();
+      } else {
+        reject(new Error("Gambar gagal diproses. Silakan ketuk 'Buat Ulang' untuk membuat gambar baru."));
+      }
+    };
+
+    const img = new Image();
+    if (!srcToLoad.startsWith("data:") && !srcToLoad.startsWith("blob:")) {
+      img.crossOrigin = "anonymous";
+    }
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || 1024;
+        const h = img.naturalHeight || 1024;
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob((blob) => {
+          cleanup();
+          if (!blob) {
+            fallbackDownloadSvg();
+            return;
+          }
+          triggerBlobDownload(blob, `${cleanBase}.png`);
+          resolve();
+        }, "image/png");
+      } catch (_) {
+        fallbackDownloadSvg();
+      }
+    };
+    img.onerror = () => fallbackDownloadSvg();
+    img.src = srcToLoad;
   });
 }
 

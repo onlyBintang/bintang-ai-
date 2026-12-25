@@ -59,6 +59,7 @@ export function MessageBubble({
 }) {
   const [copied, setCopied] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [brokenImgIdx, setBrokenImgIdx] = useState({});
 
   const isUser = message.role === "user";
   const allAttachments = message.attachments || [];
@@ -170,38 +171,57 @@ export function MessageBubble({
                 h(
                   "div",
                   { key: idx, className: "gen-image-card" },
-                  h("img", {
-                    src: img.preview_url,
-                    alt: img.name || "Gambar Bintang AI",
-                    className: "gen-image-preview",
-                  }),
+                  brokenImgIdx[idx]
+                    ? h(
+                        "div",
+                        {
+                          style: {
+                            padding: "26px 18px",
+                            textAlign: "center",
+                            color: "#a8b6d8",
+                            fontSize: "0.84rem",
+                          },
+                        },
+                        "⚠️ Pratinjau gambar versi lama tidak dapat dimuat. Ketuk tombol ",
+                        h("strong", null, "Buat Ulang"),
+                        " di bawah pesan ini untuk merender foto/gambar AI baru!"
+                      )
+                    : h("img", {
+                        src: img.preview_url,
+                        alt: "Gambar Bintang AI",
+                        className: "gen-image-preview",
+                        onError: () =>
+                          setBrokenImgIdx((prev) => ({ ...prev, [idx]: true })),
+                      }),
                   h(
                     "div",
                     { className: "gen-image-bar" },
-                    h("span", { className: "gen-image-label" }, "🎨 Hasil Visual Bintang AI"),
-                    h(
-                      "div",
-                      { style: { display: "flex", gap: "6px" } },
-                      h(
-                        "button",
-                        {
-                          type: "button",
-                          className: "copy-code-btn",
-                          onClick: async () => {
-                            try {
-                              await downloadImageAsPng(
-                                img.preview_url,
-                                img.name || `bintang_gambar_${idx + 1}`
-                              );
-                              if (onNotify) onNotify("Gambar PNG berhasil diunduh!");
-                            } catch (err) {
-                              if (onNotify) onNotify(err.message);
-                            }
-                          },
-                        },
-                        "⬇ Unduh PNG"
-                      )
-                    )
+                    h("span", { className: "gen-image-label" }, "🎨 Hasil Gambar Bintang AI"),
+                    !brokenImgIdx[idx]
+                      ? h(
+                          "div",
+                          { style: { display: "flex", gap: "6px" } },
+                          h(
+                            "button",
+                            {
+                              type: "button",
+                              className: "copy-code-btn",
+                              onClick: async () => {
+                                try {
+                                  await downloadImageAsPng(
+                                    img.preview_url,
+                                    img.name || `bintang_gambar_${idx + 1}`
+                                  );
+                                  if (onNotify) onNotify("Gambar berhasil diunduh!");
+                                } catch (err) {
+                                  if (onNotify) onNotify(err.message);
+                                }
+                              },
+                            },
+                            "⬇ Unduh Gambar"
+                          )
+                        )
+                      : null
                   )
                 )
               )
