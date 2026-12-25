@@ -1,7 +1,8 @@
 /**
  * Root React Application Component for BINTANG AI.
- * Coordinates conversations, real-time Gemini SSE streaming, multimodal uploads,
- * Voice Input & Text-to-Speech, Dark/Light theme persistence, and server status.
+ * Coordinates conversations, real-time Gemini SSE streaming (with Web Search, Google Maps,
+ * URL Context, Python Execution & Nano Banana Image Generation), Editable PDF/DOCX/XLSX/ZIP Studio,
+ * Productivity Hub (Tasks, Reminders & Notes), and Full Feature Guide.
  */
 
 import { h, useState, useEffect, useRef, useCallback } from "./lib/react-htm.js";
@@ -24,9 +25,16 @@ import { WelcomeView } from "./components/WelcomeView.js";
 import { MessageBubble } from "./components/MessageBubble.js";
 import { ChatComposer } from "./components/ChatComposer.js";
 import { SettingsModal } from "./components/SettingsModal.js";
+import { EditablePdfModal } from "./components/EditablePdfModal.js";
+import { ProductivityModal } from "./components/ProductivityModal.js";
+import {
+  FeaturesGuideModal,
+  buildGuideMarkdownForPdf,
+} from "./components/FeaturesGuideModal.js";
 import { BintangStarIcon } from "./components/StarLogo.js";
 
 const PREFS_STORAGE_KEY = "bintang_ai_ui_prefs_v1";
+const PROD_STORAGE_KEY = "bintang_ai_productivity_v1";
 
 function isLocalhostEnv() {
   return (
@@ -42,8 +50,45 @@ function loadUiPrefs() {
   return {};
 }
 
+function loadProductivityState() {
+  try {
+    const raw = localStorage.getItem(PROD_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+        reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
+        notes: Array.isArray(parsed.notes) ? parsed.notes : [],
+      };
+    }
+  } catch (_) {}
+  return { tasks: [], reminders: [], notes: [] };
+}
+
+function playReminderChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.12, ctx.currentTime + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.14 + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.14);
+      osc.stop(ctx.currentTime + idx * 0.14 + 0.36);
+    });
+  } catch (_) {}
+}
+
 export function App() {
   const initialPrefs = loadUiPrefs();
+  const initialProd = loadProductivityState();
   const defaultName = initialPrefs.userName || (isLocalhostEnv() ? "Alif" : "");
 
   // UI & Preferences State (Strictly UI prefs only — NEVER stores secrets)
@@ -53,11 +98,18 @@ export function App() {
   const [theme, setTheme] = useState(initialPrefs.theme || "dark");
   const [selectedModel, setSelectedModel] = useState(initialPrefs.model || "gemini-4-hydrogen");
   const [activeMode, setActiveMode] = useState(initialPrefs.mode || "general");
+  const [webSearch, setWebSearch] = useState(initialPrefs.webSearch !== false);
+  const [userLocation, setUserLocation] = useState(null);
   const [language, setLanguage] = useState(initialPrefs.language || "id");
   const [speechLang, setSpeechLang] = useState(initialPrefs.speechLang || "id-ID");
   const [ttsEngine, setTtsEngine] = useState(initialPrefs.ttsEngine || "browser");
   const [speechRate, setSpeechRate] = useState(initialPrefs.speechRate || 1.0);
   const [autoSpeak, setAutoSpeak] = useState(Boolean(initialPrefs.autoSpeak));
+
+  // Productivity State (Tasks, Reminders, Notes)
+  const [tasks, setTasks] = useState(initialProd.tasks);
+  const [reminders, setReminders] = useState(initialProd.reminders);
+  const [notes, setNotes] = useState(initialProd.notes);
 
   // Server & Conversation State
   const [apiConfigured, setApiConfigured] = useState(true);
@@ -80,10 +132,14 @@ export function App() {
   const [interimSpeech, setInterimSpeech] = useState("");
   const [attachments, setAttachments] = useState([]);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [toolStatus, setToolStatus] = useState("");
 
   // Modals, Drawers & Toasts
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [featuresGuideOpen, setFeaturesGuideOpen] = useState(false);
+  const [productivityOpen, setProductivityOpen] = useState(false);
+  const [pdfStudio, setPdfStudio] = useState({ open: false, title: "", markdown: "" });
   const [toasts, setToasts] = useState([]);
 
   const abortRef = useRef(null);
@@ -94,7 +150,7 @@ export function App() {
     setToasts((prev) => [...prev.slice(-3), { id, text }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
+    }, 3600);
   }, []);
 
   // Voice Input & TTS Hook
@@ -122,7 +178,7 @@ export function App() {
     },
   });
 
-  // Apply Dark/Light theme to <html> and persist UI preferences
+  // Apply Dark/Light theme & persist UI preferences
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     try {
@@ -133,6 +189,7 @@ export function App() {
           theme,
           model: selectedModel,
           mode: activeMode,
+          webSearch,
           language,
           speechLang,
           ttsEngine,
@@ -141,21 +198,82 @@ export function App() {
         })
       );
     } catch (_) {}
-  }, [userName, theme, selectedModel, activeMode, language, speechLang, ttsEngine, speechRate, autoSpeak]);
+  }, [
+    userName,
+    theme,
+    selectedModel,
+    activeMode,
+    webSearch,
+    language,
+    speechLang,
+    ttsEngine,
+    speechRate,
+    autoSpeak,
+  ]);
+
+  // Persist Tasks, Reminders & Notes
+  useEffect(() => {
+    try {
+      localStorage.setItem(PROD_STORAGE_KEY, JSON.stringify({ tasks, reminders, notes }));
+    } catch (_) {}
+  }, [tasks, reminders, notes]);
+
+  // Background Reminder Scheduler (checks every 20 seconds)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setReminders((prev) => {
+        let changed = false;
+        const updated = [];
+        for (const r of prev) {
+          const dueMs = Date.parse(r.datetime);
+          if (!Number.isNaN(dueMs) && dueMs <= now && !r.fired) {
+            changed = true;
+            playReminderChime();
+            notify(`⏰ PENGINGAT: ${r.title}`);
+            if ("Notification" in window && Notification.permission === "granted") {
+              try {
+                new Notification("Bintang AI — Pengingat", { body: r.title });
+              } catch (_) {}
+            }
+            if (r.repeat === "daily" || r.repeat === "weekly") {
+              const nextDate = new Date(dueMs);
+              nextDate.setDate(nextDate.getDate() + (r.repeat === "daily" ? 1 : 7));
+              const pad = (n) => String(n).padStart(2, "0");
+              const nextIso = `${nextDate.getFullYear()}-${pad(nextDate.getMonth() + 1)}-${pad(
+                nextDate.getDate()
+              )}T${pad(nextDate.getHours())}:${pad(nextDate.getMinutes())}`;
+              updated.push({ ...r, datetime: nextIso, fired: false });
+            } else {
+              // One-shot reminder completed
+              continue;
+            }
+          } else {
+            updated.push(r);
+          }
+        }
+        return changed ? updated : prev;
+      });
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [notify]);
 
   // Auto-scroll to latest message during conversation & streaming
   useEffect(() => {
     if (scrollEndRef.current) {
       scrollEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
     }
-  }, [messages, isStreaming]);
+  }, [messages, isStreaming, toolStatus]);
 
-  const refreshConversations = useCallback(async (q = searchQuery) => {
-    try {
-      const list = await fetchConversations(q);
-      setConversations(list);
-    } catch (_) {}
-  }, [searchQuery]);
+  const refreshConversations = useCallback(
+    async (q = searchQuery) => {
+      try {
+        const list = await fetchConversations(q);
+        setConversations(list);
+      } catch (_) {}
+    },
+    [searchQuery]
+  );
 
   // Initial boot: fetch server status & conversation history
   useEffect(() => {
@@ -182,13 +300,112 @@ export function App() {
     return () => clearTimeout(timer);
   }, [searchQuery, refreshConversations]);
 
-  // Handlers
+  // Productivity Handlers
+  const handleAddTask = (text) => {
+    setTasks((prev) => [
+      { id: `tsk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text, done: false },
+      ...prev,
+    ]);
+  };
+
+  const handleToggleTask = (id) => {
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+  };
+
+  const handleDeleteTask = (id) => {
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const handleAddReminder = ({ title, datetime, repeat = "none" }) => {
+    if ("Notification" in window && Notification.permission === "default") {
+      try {
+        Notification.requestPermission();
+      } catch (_) {}
+    }
+    setReminders((prev) => [
+      {
+        id: `rem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title,
+        datetime,
+        repeat,
+        fired: false,
+      },
+      ...prev,
+    ]);
+    notify(`⏰ Pengingat "${title}" berhasil dijadwalkan!`);
+  };
+
+  const handleDeleteReminder = (id) => {
+    setReminders((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const handleAddNote = ({ title, body }) => {
+    setNotes((prev) => [
+      { id: `nte_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, title, body },
+      ...prev,
+    ]);
+    notify("📌 Catatan tersimpan!");
+  };
+
+  const handleDeleteNote = (id) => {
+    setNotes((prev) => prev.filter((n) => n.id !== id));
+  };
+
+  const handleSaveTasksFromAction = (act) => {
+    const items = Array.isArray(act.items) && act.items.length > 0 ? act.items : [act.title || "Tugas Baru"];
+    const created = items.map((txt, idx) => ({
+      id: `tsk_${Date.now()}_${idx}`,
+      text: String(txt),
+      done: false,
+    }));
+    setTasks((prev) => [...created, ...prev]);
+    notify(`✅ ${created.length} item ditambahkan ke Checklist Tugas!`);
+    setProductivityOpen(true);
+  };
+
+  const handleSaveReminderFromAction = (act) => {
+    const fallbackDt = new Date(Date.now() + 3600 * 1000).toISOString().slice(0, 16);
+    handleAddReminder({
+      title: act.title || act.label || "Pengingat Bintang AI",
+      datetime: act.datetime || fallbackDt,
+      repeat: act.repeat || "none",
+    });
+    setProductivityOpen(true);
+  };
+
+  const handleToggleLocation = () => {
+    if (userLocation) {
+      setUserLocation(null);
+      notify("📍 Lokasi Google Maps dinonaktifkan.");
+      return;
+    }
+    if (!navigator.geolocation) {
+      notify("Browser ini tidak mendukung fitur lokasi GPS.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserLocation({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+        });
+        notify("📍 Lokasi aktif! Pencarian Google Maps kini akurat sesuai sekitarmu.");
+      },
+      () => {
+        notify("Izin lokasi ditolak atau tidak tersedia.");
+      },
+      { enableHighAccuracy: false, timeout: 8000 }
+    );
+  };
+
+  // Chat Handlers
   const handleNewChat = () => {
     if (isStreaming && abortRef.current) {
       abortRef.current.abort();
       setIsStreaming(false);
     }
     stopSpeaking();
+    setToolStatus("");
     setActiveConvId(null);
     setActiveTitle("");
     setMessages([]);
@@ -202,6 +419,7 @@ export function App() {
       setIsStreaming(false);
     }
     stopSpeaking();
+    setToolStatus("");
     try {
       const conv = await fetchConversationById(convId);
       setActiveConvId(conv.id);
@@ -285,17 +503,20 @@ export function App() {
       abortRef.current = null;
     }
     setIsStreaming(false);
+    setToolStatus("");
   };
 
-  const executeSendPrompt = async (overrideText = null) => {
+  const executeSendPrompt = async (overrideText = null, overrideMode = null) => {
     const textToSend = (overrideText !== null ? overrideText : inputText).trim();
     const currentAttachments = overrideText !== null ? [] : attachments;
+    const modeToUse = overrideMode || activeMode;
 
     if (!textToSend && currentAttachments.length === 0) return;
     if (isStreaming) return;
 
     stopSpeaking();
     setInterimSpeech("");
+    setToolStatus("");
     if (overrideText === null) {
       setInputText("");
       setAttachments([]);
@@ -321,6 +542,7 @@ export function App() {
       id: tempAiId,
       role: "assistant",
       content: "",
+      attachments: [],
       model: selectedModel,
     };
 
@@ -330,6 +552,7 @@ export function App() {
     const controller = new AbortController();
     abortRef.current = controller;
     let streamedText = "";
+    const streamedAttachments = [];
 
     try {
       await streamChatRequest({
@@ -347,7 +570,9 @@ export function App() {
             preview_url: a.preview_url,
           })),
           model: selectedModel,
-          mode: activeMode,
+          mode: modeToUse,
+          web_search: webSearch,
+          location: userLocation,
           language,
           user_name: (userName || "Teman").trim() || "Teman",
         },
@@ -361,6 +586,37 @@ export function App() {
           }
           refreshConversations();
         },
+        onToolStatus: (lbl) => {
+          setToolStatus(lbl);
+        },
+        onModelSwitched: (switchedModel) => {
+          if (!switchedModel) return;
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempAiId ? { ...m, model: switchedModel } : m))
+          );
+        },
+        onImage: (imgAtt) => {
+          if (!imgAtt) return;
+          streamedAttachments.push(imgAtt);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempAiId ? { ...m, attachments: [...streamedAttachments] } : m
+            )
+          );
+        },
+        onCitations: (cits) => {
+          if (!Array.isArray(cits) || !cits.length) return;
+          for (const c of cits) {
+            if (c && c.url) {
+              streamedAttachments.push({ kind: "citation", title: c.title, url: c.url });
+            }
+          }
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempAiId ? { ...m, attachments: [...streamedAttachments] } : m
+            )
+          );
+        },
         onDelta: (chunk) => {
           streamedText += chunk;
           setMessages((prev) =>
@@ -372,6 +628,7 @@ export function App() {
             id: tempAiId,
             role: "assistant",
             content: streamedText,
+            attachments: streamedAttachments,
             model: selectedModel,
           };
           setMessages((prev) =>
@@ -416,6 +673,7 @@ export function App() {
       }
     } finally {
       setIsStreaming(false);
+      setToolStatus("");
       abortRef.current = null;
     }
   };
@@ -423,6 +681,7 @@ export function App() {
   const handleRegenerateLast = async () => {
     if (!activeConvId || isStreaming) return;
     stopSpeaking();
+    setToolStatus("");
 
     const tempAiId = `regen_ai_${Date.now()}`;
     setMessages((prev) => {
@@ -434,6 +693,7 @@ export function App() {
         id: tempAiId,
         role: "assistant",
         content: "",
+        attachments: [],
         model: selectedModel,
       });
       return copy;
@@ -443,6 +703,7 @@ export function App() {
     const controller = new AbortController();
     abortRef.current = controller;
     let streamedText = "";
+    const streamedAttachments = [];
 
     try {
       await streamChatRequest({
@@ -452,8 +713,39 @@ export function App() {
           conversation_id: activeConvId,
           model: selectedModel,
           mode: activeMode,
+          web_search: webSearch,
+          location: userLocation,
           language,
           user_name: (userName || "Teman").trim() || "Teman",
+        },
+        onToolStatus: (lbl) => setToolStatus(lbl),
+        onModelSwitched: (switchedModel) => {
+          if (!switchedModel) return;
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempAiId ? { ...m, model: switchedModel } : m))
+          );
+        },
+        onImage: (imgAtt) => {
+          if (!imgAtt) return;
+          streamedAttachments.push(imgAtt);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempAiId ? { ...m, attachments: [...streamedAttachments] } : m
+            )
+          );
+        },
+        onCitations: (cits) => {
+          if (!Array.isArray(cits) || !cits.length) return;
+          for (const c of cits) {
+            if (c && c.url) {
+              streamedAttachments.push({ kind: "citation", title: c.title, url: c.url });
+            }
+          }
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempAiId ? { ...m, attachments: [...streamedAttachments] } : m
+            )
+          );
         },
         onDelta: (chunk) => {
           streamedText += chunk;
@@ -487,6 +779,7 @@ export function App() {
       }
     } finally {
       setIsStreaming(false);
+      setToolStatus("");
       abortRef.current = null;
     }
   };
@@ -499,6 +792,8 @@ export function App() {
       break;
     }
   }
+
+  const activeTasksCount = tasks.filter((t) => !t.done).length + reminders.length;
 
   return h(
     "div",
@@ -519,6 +814,9 @@ export function App() {
       onRenameConversation: handleRenameConversation,
       onDeleteConversation: handleDeleteConversation,
       onOpenSettings: () => setSettingsOpen(true),
+      onOpenFeaturesGuide: () => setFeaturesGuideOpen(true),
+      onOpenProductivity: () => setProductivityOpen(true),
+      activeTasksCount,
     }),
 
     // Main Workspace
@@ -539,7 +837,6 @@ export function App() {
         onOpenSettings: () => setSettingsOpen(true),
       }),
 
-      // Helpful non-intrusive setup banner if GEMINI_API_KEY is not configured yet
       !apiConfigured
         ? h(
             "div",
@@ -571,6 +868,9 @@ export function App() {
               activeMode,
               onSelectMode: setActiveMode,
               onTriggerPrompt: (promptText) => executeSendPrompt(promptText),
+              onOpenFeaturesGuide: () => setFeaturesGuideOpen(true),
+              onOpenProductivity: () => setProductivityOpen(true),
+              activeTasksCount,
             })
           : h(
               "div",
@@ -579,12 +879,18 @@ export function App() {
                 h(MessageBubble, {
                   key: msg.id,
                   message: msg,
+                  conversationTitle: activeTitle || "Dokumen Bintang AI",
                   userName,
                   isLastAssistant: msg.id === lastAssistantId,
                   isStreaming,
+                  toolStatus: msg.id === lastAssistantId ? toolStatus : "",
                   isSpeaking: speakingMessageId === msg.id,
                   onSpeak: speakText,
                   onRegenerate: handleRegenerateLast,
+                  onOpenPdfStudio: (title, markdown) =>
+                    setPdfStudio({ open: true, title, markdown }),
+                  onSaveTasksFromAction: handleSaveTasksFromAction,
+                  onSaveReminderFromAction: handleSaveReminderFromAction,
                   onNotify: notify,
                 })
               ),
@@ -602,6 +908,20 @@ export function App() {
         onRemoveAttachment: handleRemoveAttachment,
         activeMode,
         onSelectMode: setActiveMode,
+        webSearch,
+        onToggleWebSearch: () => {
+          setWebSearch((v) => {
+            const next = !v;
+            notify(
+              next
+                ? "🌐 Pencarian Web & Google Real-Time Diaktifkan."
+                : "🌐 Pencarian Web Real-Time Dinonaktifkan."
+            );
+            return next;
+          });
+        },
+        hasLocation: Boolean(userLocation),
+        onRequestLocation: handleToggleLocation,
         isListening,
         onToggleListening: toggleListening,
         isStreaming,
@@ -627,7 +947,11 @@ export function App() {
                 setShowNameModal(false);
               },
             },
-            h("div", { className: "hero-emblem", style: { marginBottom: "4px" } }, h(BintangStarIcon, { size: 38 })),
+            h(
+              "div",
+              { className: "hero-emblem", style: { marginBottom: "4px" } },
+              h(BintangStarIcon, { size: 38 })
+            ),
             h("div", { className: "modal-title" }, "Selamat Datang di BINTANG AI"),
             h(
               "div",
@@ -643,7 +967,7 @@ export function App() {
                 width: "100%",
                 textAlign: "center",
                 fontFamily: "inherit",
-                fontSize: "0.95rem",
+                fontSize: "16px",
                 fontWeight: 600,
                 padding: "11px 14px",
               },
@@ -675,6 +999,51 @@ export function App() {
           )
         )
       : null,
+
+    // Features Catalog & Guide Modal
+    h(FeaturesGuideModal, {
+      isOpen: featuresGuideOpen,
+      onClose: () => setFeaturesGuideOpen(false),
+      onTryFeature: (modeId, promptStr) => {
+        setActiveMode(modeId);
+        handleNewChat();
+        setTimeout(() => {
+          executeSendPrompt(promptStr, modeId);
+        }, 30);
+      },
+      onOpenGuideAsPdf: () =>
+        setPdfStudio({
+          open: true,
+          title: "Daftar Fitur & Kemampuan",
+          markdown: buildGuideMarkdownForPdf(),
+        }),
+    }),
+
+    // Productivity & Google Workspace Modal (Tasks, Reminders, Notes)
+    h(ProductivityModal, {
+      isOpen: productivityOpen,
+      onClose: () => setProductivityOpen(false),
+      tasks,
+      onAddTask: handleAddTask,
+      onToggleTask: handleToggleTask,
+      onDeleteTask: handleDeleteTask,
+      reminders,
+      onAddReminder: handleAddReminder,
+      onDeleteReminder: handleDeleteReminder,
+      notes,
+      onAddNote: handleAddNote,
+      onDeleteNote: handleDeleteNote,
+      onSendNoteToChat: (promptStr) => executeSendPrompt(promptStr),
+    }),
+
+    // Editable Document & PDF Studio Modal
+    h(EditablePdfModal, {
+      isOpen: pdfStudio.open,
+      onClose: () => setPdfStudio((p) => ({ ...p, open: false })),
+      initialTitle: pdfStudio.title,
+      initialMarkdown: pdfStudio.markdown,
+      onNotify: notify,
+    }),
 
     // Settings Modal
     h(SettingsModal, {

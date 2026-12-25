@@ -107,6 +107,10 @@ export async function streamChatRequest({
   signal,
   onMeta,
   onDelta,
+  onToolStatus,
+  onImage,
+  onCitations,
+  onModelSwitched,
   onDone,
   onError,
 }) {
@@ -158,6 +162,10 @@ export async function streamChatRequest({
 
       if (parsed.type === "meta" && onMeta) onMeta(parsed);
       else if (parsed.type === "delta" && onDelta) onDelta(parsed.text || "");
+      else if (parsed.type === "tool_status" && onToolStatus) onToolStatus(parsed.label || "");
+      else if (parsed.type === "image" && onImage) onImage(parsed.attachment);
+      else if (parsed.type === "citations" && onCitations) onCitations(parsed.citations || []);
+      else if (parsed.type === "model_switched" && onModelSwitched) onModelSwitched(parsed.model);
       else if (parsed.type === "done" && onDone) onDone(parsed);
       else if (parsed.type === "error" && onError) onError(parsed);
     }

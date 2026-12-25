@@ -20,6 +20,9 @@ export function Sidebar({
   onRenameConversation,
   onDeleteConversation,
   onOpenSettings,
+  onOpenFeaturesGuide,
+  onOpenProductivity,
+  activeTasksCount = 0,
 }) {
   const [editingId, setEditingId] = useState(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -101,6 +104,40 @@ export function Sidebar({
           },
           h(Icon, { name: "plus", size: 17 }),
           h("span", null, "Percakapan Baru")
+        ),
+        h(
+          "div",
+          { className: "sidebar-hub-row" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "sidebar-hub-btn",
+              onClick: () => {
+                onCloseMobile();
+                if (onOpenFeaturesGuide) onOpenFeaturesGuide();
+              },
+            },
+            h(Icon, { name: "grid", size: 14 }),
+            h("span", null, "Daftar Fitur")
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "sidebar-hub-btn",
+              onClick: () => {
+                onCloseMobile();
+                if (onOpenProductivity) onOpenProductivity();
+              },
+            },
+            h(Icon, { name: "checkSquare", size: 14 }),
+            h(
+              "span",
+              null,
+              activeTasksCount > 0 ? `Tugas (${activeTasksCount})` : "Tugas & GCal"
+            )
+          )
         )
       ),
 

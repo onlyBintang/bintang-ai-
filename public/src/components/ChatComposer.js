@@ -20,6 +20,10 @@ export function ChatComposer({
   onRemoveAttachment,
   activeMode,
   onSelectMode,
+  webSearch,
+  onToggleWebSearch,
+  hasLocation,
+  onRequestLocation,
   isListening,
   onToggleListening,
   isStreaming,
@@ -214,13 +218,33 @@ export function ChatComposer({
       )
     ),
 
-    // Bottom Quick Mode Selector & Hints
+    // Bottom Quick Mode Selector & Live Web/Maps Toggles
     h(
       "div",
       { className: "composer-meta-bar" },
       h(
         "div",
         { className: "mode-chips-bar" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: `mini-mode-chip web-toggle ${webSearch ? "active" : ""}`,
+            onClick: onToggleWebSearch,
+            title: "Pencarian Google Web & URL Real-Time",
+          },
+          webSearch ? "🌐 Web Aktif" : "🌐 Web Mati"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: `mini-mode-chip ${hasLocation ? "active" : ""}`,
+            onClick: onRequestLocation,
+            title: "Aktifkan lokasi terdekat untuk pencarian Google Maps",
+          },
+          hasLocation ? "📍 Maps Aktif" : "📍 Lokasi Maps"
+        ),
         CAPABILITY_MODES.map((m) =>
           h(
             "button",

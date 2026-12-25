@@ -359,6 +359,8 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
         language_pref = str(body.get("language") or "id")
         user_name = str(body.get("user_name") or "Alif").strip()[:40] or "Alif"
         model = normalize_model(body.get("model") or DEFAULT_MODEL)
+        web_search = bool(body.get("web_search", True))
+        user_location = body.get("location") if isinstance(body.get("location"), dict) else None
         conv_id = body.get("conversation_id")
 
         conv: Optional[Dict[str, Any]] = None
@@ -415,6 +417,7 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             return
 
         collected_chunks: list[str] = []
+        generated_attachments: list[Dict[str, Any]] = []
         final_interaction_id: Optional[str] = None
         total_tokens: Optional[int] = None
         had_error = False
@@ -429,11 +432,42 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             user_name=user_name,
             previous_interaction_id=previous_interaction_id,
             prior_messages=prior_messages,
+            web_search=web_search,
+            user_location=user_location,
         ):
             ev_type = ev.get("type")
             if ev_type == "model_switched":
                 effective_model = ev.get("model") or effective_model
                 self._write_sse_event({"type": "model_switched", "model": effective_model})
+            elif ev_type == "tool_status":
+                self._write_sse_event({"type": "tool_status", "label": ev.get("label", "")})
+            elif ev_type == "image":
+                img_mime = ev.get("mime_type") or "image/png"
+                img_b64 = ev.get("data") or ""
+                img_name = ev.get("name") or "bintang_image.png"
+                if img_b64:
+                    data_url = f"data:{img_mime};base64,{img_b64}"
+                    att_item = {
+                        "kind": "generated_image",
+                        "name": img_name,
+                        "mime_type": img_mime,
+                        "preview_url": data_url,
+                    }
+                    generated_attachments.append(att_item)
+                    if not self._write_sse_event({"type": "image", "attachment": att_item}):
+                        break
+            elif ev_type == "citations":
+                cits = ev.get("citations") or []
+                for c in cits:
+                    if isinstance(c, dict) and c.get("url"):
+                        generated_attachments.append(
+                            {
+                                "kind": "citation",
+                                "title": c.get("title") or "Sumber Web",
+                                "url": c["url"],
+                            }
+                        )
+                self._write_sse_event({"type": "citations", "citations": cits})
             elif ev_type == "delta":
                 txt = ev.get("text", "")
                 collected_chunks.append(txt)
@@ -454,11 +488,12 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
                 break
 
         full_answer = "".join(collected_chunks).strip()
-        if full_answer and not had_error:
+        if (full_answer or generated_attachments) and not had_error:
             saved_assistant_msg = self.db.add_message(
                 conv_id=active_conv_id,
                 role="assistant",
-                content=full_answer,
+                content=full_answer or "✨ Berikut hasil gambar yang telah dibuat:",
+                attachments=generated_attachments,
                 interaction_id=final_interaction_id,
                 model=effective_model,
             )
@@ -506,6 +541,8 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
         language_pref = str(body.get("language") or "id")
         user_name = str(body.get("user_name") or "Alif").strip()[:40] or "Alif"
         model = normalize_model(body.get("model") or conv.get("model") or DEFAULT_MODEL)
+        web_search = bool(body.get("web_search", True))
+        user_location = body.get("location") if isinstance(body.get("location"), dict) else None
 
         # Reconstruct inline image attachments from stored data-URL preview if present
         regen_attachments = []
@@ -538,6 +575,7 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             return
 
         collected_chunks: list[str] = []
+        generated_attachments: list[Dict[str, Any]] = []
         final_interaction_id: Optional[str] = None
         total_tokens: Optional[int] = None
         had_error = False
@@ -552,11 +590,42 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             user_name=user_name,
             previous_interaction_id=conv.get("last_interaction_id"),
             prior_messages=prior_messages,
+            web_search=web_search,
+            user_location=user_location,
         ):
             ev_type = ev.get("type")
             if ev_type == "model_switched":
                 effective_model = ev.get("model") or effective_model
                 self._write_sse_event({"type": "model_switched", "model": effective_model})
+            elif ev_type == "tool_status":
+                self._write_sse_event({"type": "tool_status", "label": ev.get("label", "")})
+            elif ev_type == "image":
+                img_mime = ev.get("mime_type") or "image/png"
+                img_b64 = ev.get("data") or ""
+                img_name = ev.get("name") or "bintang_image.png"
+                if img_b64:
+                    data_url = f"data:{img_mime};base64,{img_b64}"
+                    att_item = {
+                        "kind": "generated_image",
+                        "name": img_name,
+                        "mime_type": img_mime,
+                        "preview_url": data_url,
+                    }
+                    generated_attachments.append(att_item)
+                    if not self._write_sse_event({"type": "image", "attachment": att_item}):
+                        break
+            elif ev_type == "citations":
+                cits = ev.get("citations") or []
+                for c in cits:
+                    if isinstance(c, dict) and c.get("url"):
+                        generated_attachments.append(
+                            {
+                                "kind": "citation",
+                                "title": c.get("title") or "Sumber Web",
+                                "url": c["url"],
+                            }
+                        )
+                self._write_sse_event({"type": "citations", "citations": cits})
             elif ev_type == "delta":
                 txt = ev.get("text", "")
                 collected_chunks.append(txt)
@@ -577,11 +646,12 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
                 break
 
         full_answer = "".join(collected_chunks).strip()
-        if full_answer and not had_error:
+        if (full_answer or generated_attachments) and not had_error:
             saved_assistant_msg = self.db.add_message(
                 conv_id=conv_id,
                 role="assistant",
-                content=full_answer,
+                content=full_answer or "✨ Berikut hasil gambar yang telah dibuat:",
+                attachments=generated_attachments,
                 interaction_id=final_interaction_id,
                 model=effective_model,
             )

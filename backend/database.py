@@ -245,11 +245,20 @@ class ConversationDB:
         stored_attachments: List[Dict[str, Any]] = []
         for att in attachments or []:
             att_type = att.get("kind", "file")
+            if att_type == "citation":
+                stored_attachments.append(
+                    {
+                        "kind": "citation",
+                        "title": (att.get("title") or "Sumber Web")[:140],
+                        "url": (att.get("url") or "")[:1000],
+                    }
+                )
+                continue
             preview_data = att.get("preview_url")
-            # Keep image data URL preview if reasonably sized (<= 1.5 MB) so user sees uploaded image in history
-            if not preview_data and att_type == "image" and att.get("data"):
+            # Keep image data URL preview if reasonably sized (<= 2.5 MB) so user sees uploaded/generated image in history
+            if not preview_data and att_type in ("image", "generated_image") and att.get("data"):
                 raw_b64 = att["data"]
-                if len(raw_b64) <= 2_000_000:
+                if len(raw_b64) <= 3_400_000:
                     mime = att.get("mime_type", "image/png")
                     preview_data = f"data:{mime};base64,{raw_b64}"
             stored_attachments.append(

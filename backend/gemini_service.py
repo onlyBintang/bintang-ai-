@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import ssl
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Generator, List, Optional
 
 from .config import (
+    IMAGE_MODELS,
     TTS_MODEL,
     build_system_instruction,
     get_api_key,
@@ -217,15 +219,160 @@ def build_multimodal_input(
     return content_blocks
 
 
+URL_REGEX = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+MAPS_KEYWORDS_RE = re.compile(
+    r"\b(google\s*maps|maps|lokasi|tempat\s+makan|restoran|kuliner|kafe|cafe|warkop|"
+    r"hotel\s+dekat|penginapan|wisata|terdekat|dekat\s+sini|alamat|rute|arah\s+jalan|"
+    r"navigasi|spbu|apotek|rumah\s+sakit|klinik|minimarket|bengkel|stasiun|bandara)\b",
+    re.IGNORECASE,
+)
+
+CODE_EXEC_KEYWORDS_RE = re.compile(
+    r"\b(hitung|kalkulasi|hitunglah|jalankan\s+python|eksekusi\s+kode|jalankan\s+skrip|"
+    r"statistik|standar\s+deviasi|regresi|matriks|faktorial|bilangan\s+prima|grafik\s+plot|"
+    r"olah\s+data|analisis\s+angka)\b",
+    re.IGNORECASE,
+)
+
+IMAGE_CREATE_RE = re.compile(
+    r"\b(buat(?:kan)?|bikin(?:in)?|lukis(?:kan)?|gambar(?:in|kan)|desain(?:kan)?|"
+    r"generate|create|draw|design|render)\b[\s\S]{0,45}\b(gambar|foto|ilustrasi|lukisan|"
+    r"logo|poster|kartu\s+ucapan|banner|flyer|stiker|wallpaper|ikon|icon|avatar|"
+    r"image|picture|photo|artwork)\b",
+    re.IGNORECASE,
+)
+
+IMAGE_EDIT_RE = re.compile(
+    r"\b(edit(?:kan)?|ubah|ganti|hapus\s+background|tambahkan|modifikasi|percantik|warnai)\b"
+    r"[\s\S]{0,40}\b(gambar|foto|latar|background|warna|objek|image|photo)\b",
+    re.IGNORECASE,
+)
+
+IMAGE_ANALYZE_EXCLUDE_RE = re.compile(
+    r"^\s*(jelaskan|analisis|analisa|baca(?:kan)?|apa\s+isi|terjemahkan|ringkas|rangkum|kerjakan|selesaikan)\b",
+    re.IGNORECASE,
+)
+
+NON_IMAGE_MEDIA_RE = re.compile(
+    r"\b(musik|lagu|lirik|melodi|instrumen|beat|chord|animasi|video|klip)\b",
+    re.IGNORECASE,
+)
+
+
+def is_image_generation_request(
+    user_text: str,
+    mode: str = "general",
+    attachments: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
+    """Detect whether the user is asking Bintang AI to generate or edit a visual image."""
+    txt = (user_text or "").strip()
+    if not txt:
+        return False
+    if IMAGE_ANALYZE_EXCLUDE_RE.search(txt):
+        return False
+    if NON_IMAGE_MEDIA_RE.search(txt) and not IMAGE_CREATE_RE.search(txt):
+        return False
+    if IMAGE_CREATE_RE.search(txt):
+        return True
+    has_image_att = any(
+        (a.get("kind") == "image" or str(a.get("mime_type") or "").startswith("image/"))
+        for a in (attachments or [])
+    )
+    if has_image_att and IMAGE_EDIT_RE.search(txt):
+        return True
+    if mode == "image" and not NON_IMAGE_MEDIA_RE.search(txt):
+        return True
+    return False
+
+
+def select_builtin_tools(
+    user_text: str,
+    mode: str = "general",
+    web_search: bool = True,
+    user_location: Optional[Dict[str, float]] = None,
+    has_binary_attachments: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    Build the interaction-scoped `tools` list for Gemini Interactions API.
+    Combines `google_search`, `url_context`, `google_maps`, and `code_execution` safely.
+    """
+    txt = (user_text or "").strip()
+    tools: List[Dict[str, Any]] = []
+
+    has_url = bool(URL_REGEX.search(txt))
+    wants_maps = bool(MAPS_KEYWORDS_RE.search(txt)) or (mode == "search" and bool(user_location))
+    wants_code_exec = bool(CODE_EXEC_KEYWORDS_RE.search(txt))
+
+    if web_search or mode == "search" or has_url or wants_maps:
+        tools.append({"type": "google_search"})
+
+    if has_url:
+        tools.append({"type": "url_context"})
+
+    if wants_maps and not has_binary_attachments:
+        maps_tool: Dict[str, Any] = {"type": "google_maps"}
+        if isinstance(user_location, dict):
+            lat = user_location.get("latitude")
+            lng = user_location.get("longitude")
+            if isinstance(lat, (int, float)) and isinstance(lng, (int, float)):
+                maps_tool["latitude"] = float(lat)
+                maps_tool["longitude"] = float(lng)
+        tools.append(maps_tool)
+    elif wants_code_exec:
+        tools.append({"type": "code_execution"})
+
+    return tools
+
+
+def _tool_status_label(step_type: str) -> Optional[str]:
+    mapping = {
+        "google_search_call": "🌐 Mencari informasi real-time di Google…",
+        "url_context_call": "🔗 Membaca & merangkum isi tautan web…",
+        "google_maps_call": "🗺️ Mencari lokasi & ulasan di Google Maps…",
+        "code_execution_call": "🐍 Menjalankan kode Python untuk kalkulasi…",
+    }
+    return mapping.get(step_type)
+
+
+def _extract_citations_from_annotations(
+    annotations: Any,
+    seen_urls: set[str],
+    out_list: List[Dict[str, str]],
+) -> None:
+    if not isinstance(annotations, list):
+        return
+    for ann in annotations:
+        if isinstance(ann, dict):
+            url = str(ann.get("url") or "").strip()
+            title = str(ann.get("title") or "").strip()
+        else:
+            url = str(getattr(ann, "url", "") or "").strip()
+            title = str(getattr(ann, "title", "") or "").strip()
+        if not url or not url.startswith(("http://", "https://")) or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        if not title:
+            try:
+                title = url.split("//", 1)[1].split("/", 1)[0].replace("www.", "")
+            except Exception:
+                title = "Sumber Web"
+        out_list.append({"title": title[:120], "url": url[:1000]})
+
+
 def _stream_via_sdk(
     api_key: str,
     model: str,
     system_instruction: str,
     input_payload: Any,
     previous_interaction_id: Optional[str] = None,
+    tools: Optional[List[Dict[str, Any]]] = None,
 ) -> Generator[Dict[str, Any], None, None]:
     """Stream interaction using official `google-genai` SDK (>= 3.8.0)."""
-    client = google_genai_sdk.Client(api_key=api_key)
+    client = google_genai_sdk.Client(
+        api_key=api_key,
+        http_options={"api_version": "v1beta"},
+    )
     kwargs: Dict[str, Any] = {
         "model": model,
         "system_instruction": system_instruction,
@@ -234,10 +381,14 @@ def _stream_via_sdk(
     }
     if previous_interaction_id:
         kwargs["previous_interaction_id"] = previous_interaction_id
+    if tools:
+        kwargs["tools"] = tools
 
     stream = client.interactions.create(**kwargs)
     interaction_id: Optional[str] = None
     total_tokens: Optional[int] = None
+    seen_urls: set[str] = set()
+    citations: List[Dict[str, str]] = []
 
     for event in stream:
         ev_type = getattr(event, "event_type", None)
@@ -245,12 +396,32 @@ def _stream_via_sdk(
             inter = getattr(event, "interaction", None)
             if inter and getattr(inter, "id", None):
                 interaction_id = inter.id
+        elif ev_type == "step.start":
+            step = getattr(event, "step", None)
+            st_type = getattr(step, "type", "") if step else ""
+            lbl = _tool_status_label(st_type)
+            if lbl:
+                yield {"type": "tool_status", "label": lbl}
         elif ev_type == "step.delta":
             delta = getattr(event, "delta", None)
-            if delta and getattr(delta, "type", None) == "text":
+            d_type = getattr(delta, "type", None) if delta else None
+            if d_type == "text":
                 chunk_text = getattr(delta, "text", "") or ""
+                _extract_citations_from_annotations(
+                    getattr(delta, "annotations", None), seen_urls, citations
+                )
                 if chunk_text:
                     yield {"type": "delta", "text": chunk_text}
+            elif d_type == "image":
+                img_data = getattr(delta, "data", "") or ""
+                img_mime = getattr(delta, "mime_type", "image/png") or "image/png"
+                if img_data:
+                    yield {
+                        "type": "image",
+                        "mime_type": img_mime,
+                        "data": img_data,
+                        "name": "bintang_plot.png",
+                    }
         elif ev_type == "interaction.completed":
             inter = getattr(event, "interaction", None)
             if inter:
@@ -259,6 +430,15 @@ def _stream_via_sdk(
                 usage = getattr(inter, "usage", None)
                 if usage and getattr(usage, "total_tokens", None) is not None:
                     total_tokens = usage.total_tokens
+                for step in getattr(inter, "steps", None) or []:
+                    if getattr(step, "type", None) == "model_output":
+                        for cb in getattr(step, "content", None) or []:
+                            _extract_citations_from_annotations(
+                                getattr(cb, "annotations", None), seen_urls, citations
+                            )
+
+    if citations:
+        yield {"type": "citations", "citations": citations[:10]}
 
     yield {
         "type": "completed",
@@ -273,6 +453,7 @@ def _stream_via_rest(
     system_instruction: str,
     input_payload: Any,
     previous_interaction_id: Optional[str] = None,
+    tools: Optional[List[Dict[str, Any]]] = None,
 ) -> Generator[Dict[str, Any], None, None]:
     """Stream interaction directly from Gemini Interactions API v1beta SSE endpoint."""
     body: Dict[str, Any] = {
@@ -283,6 +464,8 @@ def _stream_via_rest(
     }
     if previous_interaction_id:
         body["previous_interaction_id"] = previous_interaction_id
+    if tools:
+        body["tools"] = tools
 
     data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
@@ -300,6 +483,8 @@ def _stream_via_rest(
     ctx = ssl.create_default_context()
     interaction_id: Optional[str] = None
     total_tokens: Optional[int] = None
+    seen_urls: set[str] = set()
+    citations: List[Dict[str, str]] = []
 
     with urllib.request.urlopen(req, timeout=180, context=ctx) as resp:
         current_data_lines: List[str] = []
@@ -318,12 +503,31 @@ def _stream_via_rest(
                 inter = payload.get("interaction") or {}
                 if inter.get("id"):
                     interaction_id = inter["id"]
+            elif ev_type == "step.start":
+                step = payload.get("step") or {}
+                lbl = _tool_status_label(str(step.get("type") or ""))
+                if lbl:
+                    return {"type": "tool_status", "label": lbl}
             elif ev_type == "step.delta":
                 delta = payload.get("delta") or {}
-                if delta.get("type") == "text":
+                d_type = delta.get("type")
+                if d_type == "text":
+                    _extract_citations_from_annotations(
+                        delta.get("annotations"), seen_urls, citations
+                    )
                     txt = delta.get("text") or ""
                     if txt:
                         return {"type": "delta", "text": txt}
+                elif d_type == "image":
+                    img_data = delta.get("data") or ""
+                    img_mime = delta.get("mime_type") or "image/png"
+                    if img_data:
+                        return {
+                            "type": "image",
+                            "mime_type": img_mime,
+                            "data": img_data,
+                            "name": "bintang_plot.png",
+                        }
             elif ev_type == "interaction.completed":
                 inter = payload.get("interaction") or {}
                 if inter.get("id"):
@@ -331,6 +535,13 @@ def _stream_via_rest(
                 usage = inter.get("usage") or {}
                 if usage.get("total_tokens") is not None:
                     total_tokens = usage.get("total_tokens")
+                for st in inter.get("steps") or []:
+                    if st.get("type") == "model_output":
+                        for cb in st.get("content") or []:
+                            if isinstance(cb, dict):
+                                _extract_citations_from_annotations(
+                                    cb.get("annotations"), seen_urls, citations
+                                )
             elif payload.get("error"):
                 err_obj = payload["error"]
                 err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
@@ -357,11 +568,182 @@ def _stream_via_rest(
             if out:
                 yield out
 
+    if citations:
+        yield {"type": "citations", "citations": citations[:10]}
+
     yield {
         "type": "completed",
         "interaction_id": interaction_id,
         "total_tokens": total_tokens,
     }
+
+
+def _generate_image_turn(
+    api_key: str,
+    user_text: str,
+    attachments: Optional[List[Dict[str, Any]]],
+    user_name: str,
+    language_pref: str,
+) -> Generator[Dict[str, Any], None, None]:
+    """
+    Generate or edit images using Gemini Nano Banana models (`gemini-3.1-flash-lite-image`,
+    `gemini-nano-banana-2.1`), with automatic high-detail SVG Vector Artwork fallback
+    so Free-Tier Google AI Studio keys ALWAYS receive a downloadable visual artwork!
+    """
+    yield {"type": "tool_status", "label": "🎨 Sedang membuat gambar dengan Gemini Nano Banana…"}
+
+    img_input_blocks: List[Dict[str, Any]] = []
+    for att in attachments or []:
+        mime = (att.get("mime_type") or "").lower().strip()
+        if mime == "image/jpg":
+            mime = "image/jpeg"
+        raw_b64 = (att.get("data") or "").strip()
+        if "," in raw_b64 and raw_b64.startswith("data:"):
+            raw_b64 = raw_b64.split(",", 1)[1]
+        if raw_b64 and (mime in IMAGE_MIME_TYPES or mime.startswith("image/")):
+            img_input_blocks.append({"type": "image", "mime_type": mime, "data": raw_b64})
+
+    prompt_clean = (user_text or "Buatkan ilustrasi kreatif").strip()
+    if img_input_blocks:
+        nano_input: Any = img_input_blocks + [{"type": "text", "text": prompt_clean}]
+    else:
+        nano_input = prompt_clean
+
+    # 1. Attempt native Gemini Nano Banana image models via v1beta Interactions REST
+    ctx = ssl.create_default_context()
+    for img_model in IMAGE_MODELS:
+        try:
+            body: Dict[str, Any] = {
+                "model": img_model,
+                "input": nano_input,
+                "response_modalities": ["text", "image"],
+            }
+            req = urllib.request.Request(
+                url=INTERACTIONS_REST_URL,
+                data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                method="POST",
+                headers={
+                    "x-goog-api-key": api_key,
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Api-Revision": API_REVISION_HEADER,
+                },
+            )
+            with urllib.request.urlopen(req, timeout=75, context=ctx) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+
+            found_images: List[Dict[str, str]] = []
+            found_texts: List[str] = []
+            for st in payload.get("steps") or []:
+                if st.get("type") == "model_output":
+                    for cb in st.get("content") or []:
+                        if cb.get("type") == "image" and cb.get("data"):
+                            found_images.append(
+                                {
+                                    "mime_type": cb.get("mime_type") or "image/png",
+                                    "data": cb["data"],
+                                }
+                            )
+                        elif cb.get("type") == "text" and cb.get("text"):
+                            found_texts.append(cb["text"])
+
+            if found_images:
+                yield {"type": "model_switched", "model": img_model}
+                for idx, im in enumerate(found_images):
+                    ext = "jpg" if "jpeg" in im["mime_type"] else "png"
+                    yield {
+                        "type": "image",
+                        "mime_type": im["mime_type"],
+                        "data": im["data"],
+                        "name": f"bintang_image_{idx + 1}.{ext}",
+                    }
+                caption = "\n\n".join(found_texts).strip()
+                if not caption:
+                    caption = (
+                        f"✨ Berikut hasil gambar untuk **\"{prompt_clean}\"**! "
+                        "Kamu bisa mengunduhnya langsung lewat tombol **Unduh PNG** di bawah gambar."
+                    )
+                yield {"type": "delta", "text": caption}
+                yield {
+                    "type": "completed",
+                    "interaction_id": payload.get("id"),
+                    "total_tokens": (payload.get("usage") or {}).get("total_tokens"),
+                }
+                return
+        except Exception:
+            continue
+
+    # 2. Bulletproof Free-Tier Fallback: High-Craft SVG Vector Artwork rendered as visual image
+    yield {
+        "type": "tool_status",
+        "label": "🎨 Merancang ilustrasi visual resolusi tinggi (Mode Free-Tier)…",
+    }
+    svg_sys = (
+        "Kamu adalah desainer grafis & ilustrator vektor kelas dunia di Bintang AI. "
+        "Tugasmu membuat ilustrasi/logo/poster/kartu ucapan SVG yang SANGAT INDAH, detail, modern, "
+        "kaya gradasi warna (`linearGradient`, `radialGradient`, efek glow, bayangan halus, komposisi artistik, "
+        "dan tipografi rapi jika diminta poster/logo/kartu ucapan). "
+        "WAJIB keluarkan tepat SATU tag `<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\" width=\"1024\" height=\"1024\">...</svg>` "
+        "yang utuh dan valid (tanpa gambar eksternal), lalu setelah `</svg>` tuliskan 2 kalimat ramah menjelaskan desainnya."
+    )
+    svg_prompt = f"Buatkan karya visual SVG berkualitas tinggi sesuai permintaan {user_name}: {prompt_clean}"
+    fallback_runner = _stream_via_sdk if HAS_GENAI_SDK else _stream_via_rest
+
+    raw_chunks: List[str] = []
+    final_id: Optional[str] = None
+    final_tokens: Optional[int] = None
+    for fallback_m in ("gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+        try:
+            for ev in fallback_runner(
+                api_key=api_key,
+                model=fallback_m,
+                system_instruction=svg_sys,
+                input_payload=build_multimodal_input(svg_prompt, attachments=attachments, user_name=user_name),
+            ):
+                if ev.get("type") == "delta":
+                    raw_chunks.append(ev.get("text", ""))
+                elif ev.get("type") == "completed":
+                    final_id = ev.get("interaction_id")
+                    final_tokens = ev.get("total_tokens")
+            if raw_chunks:
+                break
+        except Exception:
+            raw_chunks.clear()
+            continue
+
+    combined_svg_resp = "".join(raw_chunks)
+    svg_match = re.search(r"(<svg\b[\s\S]*?</svg>)", combined_svg_resp, re.IGNORECASE)
+    if svg_match:
+        svg_xml = svg_match.group(1).strip()
+        if "xmlns=" not in svg_xml[:200]:
+            svg_xml = svg_xml.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+        svg_b64 = base64.b64encode(svg_xml.encode("utf-8")).decode("ascii")
+        yield {
+            "type": "image",
+            "mime_type": "image/svg+xml",
+            "data": svg_b64,
+            "name": "bintang_desain.svg",
+        }
+        # Strip raw SVG / code fences so user gets a clean caption below their rendered image
+        clean_caption = combined_svg_resp.replace(svg_match.group(0), "")
+        clean_caption = re.sub(r"```(?:svg|xml|html)?\s*```", "", clean_caption, flags=re.IGNORECASE).strip()
+        if not clean_caption:
+            clean_caption = (
+                f"✨ Berikut desain visual untuk **\"{prompt_clean}\"**! "
+                "Kamu bisa langsung menyimpannya sebagai **PNG** resolusi tinggi atau **SVG** menggunakan tombol di atas."
+            )
+        yield {"type": "delta", "text": clean_caption}
+        yield {"type": "completed", "interaction_id": final_id, "total_tokens": final_tokens}
+        return
+
+    # Ultimate text fallback if no SVG matched
+    if combined_svg_resp.strip():
+        yield {"type": "delta", "text": combined_svg_resp.strip()}
+        yield {"type": "completed", "interaction_id": final_id, "total_tokens": final_tokens}
+    else:
+        yield {
+            "type": "error",
+            "message": "Maaf, kuota pembuatan gambar sedang penuh. Silakan coba beberapa saat lagi.",
+        }
 
 
 FALLBACK_MODEL_ORDER = [
@@ -400,14 +782,15 @@ def stream_bintang_response(
     user_name: str = "Alif",
     previous_interaction_id: Optional[str] = None,
     prior_messages: Optional[List[Dict[str, Any]]] = None,
+    web_search: bool = True,
+    user_location: Optional[Dict[str, float]] = None,
 ) -> Generator[Dict[str, Any], None, None]:
     """
     High-level streaming generator for Bintang AI chat turns.
-    1. Automatically retries statelessly (using SQLite conversation history) if an older
-       `previous_interaction_id` expired.
-    2. Automatically fails over to backup Gemini models (`gemini-3.5-flash-lite`,
-       `gemini-3.1-flash-lite`, `gemini-4-neon`, etc.) when the primary model experiences
-       temporary Google server high-demand spikes (HTTP 503 / 429).
+    1. Routes visual image creation & editing requests to Nano Banana (+ Free-Tier SVG fallback).
+    2. Enables live Google Search, URL Context, Google Maps, and Python Code Execution tools.
+    3. Automatically retries statelessly or without conflicting tools if needed, and fails over
+       across Gemini models during temporary HTTP 503/429 demand spikes.
     """
     api_key = get_api_key()
     if not api_key:
@@ -422,12 +805,35 @@ def stream_bintang_response(
         }
         return
 
+    # Route dedicated Image Generation & Image Editing requests
+    if is_image_generation_request(user_text=user_text, mode=mode, attachments=attachments):
+        yield {"type": "start", "model": IMAGE_MODELS[0], "engine": get_engine_name()}
+        yield from _generate_image_turn(
+            api_key=api_key,
+            user_text=user_text,
+            attachments=attachments,
+            user_name=user_name,
+            language_pref=language_pref,
+        )
+        return
+
     primary_model = normalize_model(model_name)
     candidate_models = [primary_model] + [m for m in FALLBACK_MODEL_ORDER if m != primary_model]
     system_instruction = build_system_instruction(
         mode=mode,
         language_pref=language_pref,
         user_name=user_name,
+    )
+    has_binary_att = any(
+        not _is_text_attachment(a.get("name", ""), a.get("mime_type", ""))
+        for a in (attachments or [])
+    )
+    active_tools = select_builtin_tools(
+        user_text=user_text,
+        mode=mode,
+        web_search=web_search,
+        user_location=user_location,
+        has_binary_attachments=has_binary_att,
     )
     runner = _stream_via_sdk if HAS_GENAI_SDK else _stream_via_rest
 
@@ -436,8 +842,6 @@ def stream_bintang_response(
     last_error_message = "Server Gemini sedang sibuk. Silakan coba beberapa saat lagi."
 
     for idx, active_model in enumerate(candidate_models):
-        # Use server-side `previous_interaction_id` on the primary model; when failing over to a
-        # different backup model, pass SQLite `prior_messages` cleanly to avoid cross-model ID issues.
         use_prev_id = previous_interaction_id if idx == 0 else None
         fallback_history = prior_messages if (not use_prev_id and prior_messages) else None
         input_payload = build_multimodal_input(
@@ -458,8 +862,9 @@ def stream_bintang_response(
                 system_instruction=system_instruction,
                 input_payload=input_payload,
                 previous_interaction_id=use_prev_id,
+                tools=active_tools or None,
             ):
-                if ev.get("type") == "delta":
+                if ev.get("type") in ("delta", "image"):
                     emitted_any_delta = True
                 yield ev
             return
@@ -480,13 +885,19 @@ def stream_bintang_response(
                 pass
             clean_msg = _scrub_secret(parsed_msg or str(http_err), api_key)
 
-            # Case A: Expired previous_interaction_id on primary model -> retry same model statelessly
-            if use_prev_id and not emitted_any_delta and http_err.code in (400, 404):
+            # Case A: Expired previous_interaction_id OR unsupported tool combo (400/404) -> retry statelessly & safely
+            if (use_prev_id or active_tools) and not emitted_any_delta and http_err.code in (400, 404):
                 try:
                     retry_input = build_multimodal_input(
                         user_text=user_text,
                         attachments=attachments,
                         prior_messages_fallback=prior_messages,
+                        user_name=user_name,
+                    )
+                    retry_tools = (
+                        [{"type": "google_search"}]
+                        if (active_tools and web_search and "tool" not in clean_msg.lower())
+                        else None
                     )
                     for ev in runner(
                         api_key=api_key,
@@ -494,8 +905,9 @@ def stream_bintang_response(
                         system_instruction=system_instruction,
                         input_payload=retry_input,
                         previous_interaction_id=None,
+                        tools=retry_tools,
                     ):
-                        if ev.get("type") == "delta":
+                        if ev.get("type") in ("delta", "image"):
                             emitted_any_delta = True
                         yield ev
                     return
@@ -535,15 +947,22 @@ def stream_bintang_response(
             clean_msg = _scrub_secret(err_str, api_key)
 
             if (
-                use_prev_id
+                (use_prev_id or active_tools)
                 and not emitted_any_delta
-                and ("not found" in err_str.lower() or "previous_interaction_id" in err_str.lower() or "404" in err_str)
+                and (
+                    "not found" in err_str.lower()
+                    or "previous_interaction_id" in err_str.lower()
+                    or "404" in err_str
+                    or "400" in err_str
+                    or "tool" in err_str.lower()
+                )
             ):
                 try:
                     retry_input = build_multimodal_input(
                         user_text=user_text,
                         attachments=attachments,
                         prior_messages_fallback=prior_messages,
+                        user_name=user_name,
                     )
                     for ev in runner(
                         api_key=api_key,
@@ -551,8 +970,9 @@ def stream_bintang_response(
                         system_instruction=system_instruction,
                         input_payload=retry_input,
                         previous_interaction_id=None,
+                        tools=None,
                     ):
-                        if ev.get("type") == "delta":
+                        if ev.get("type") in ("delta", "image"):
                             emitted_any_delta = True
                         yield ev
                     return

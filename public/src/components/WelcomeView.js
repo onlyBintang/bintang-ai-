@@ -1,7 +1,7 @@
 /**
  * Welcome Hero & Starter Prompts Screen for Bintang AI.
- * Displays the personalized greeting for Alif, the 4 required starter prompts,
- * and the 5 futuristic Bintang capability modes.
+ * Displays personalized greeting, quick-access buttons to the Full Feature Catalog
+ * and Productivity Hub, starter questions, and specialist Bintang capability modes.
  */
 
 import { h } from "../lib/react-htm.js";
@@ -9,32 +9,36 @@ import { BintangStarIcon, Icon } from "./StarLogo.js";
 
 export const STARTER_QUESTIONS = [
   {
-    label: "Bantu saya belajar.",
-    prompt: "Bantu saya belajar. Tolong buatkan metode belajar yang efektif dan tanyakan topik apa yang sedang ingin saya kuasai hari ini.",
-    desc: "Pelajari materi akademik, sains, matematika, atau bahasa secara bertahap.",
-    icon: "book",
-    mode: "academic",
+    label: "Cari info & perbandingan produk terbaru.",
+    prompt:
+      "Bandingkan 3 laptop terbaik untuk kuliah & coding harga di bawah 10 juta saat ini lengkap dalam tabel spesifikasi, harga, kelebihan & kekurangan.",
+    desc: "Pencarian web real-time, belanja, lokasi Google Maps, travel & YouTube.",
+    icon: "globe",
+    mode: "search",
   },
   {
-    label: "Buatkan program komputer.",
-    prompt: "Buatkan program komputer yang rapi dan modern, lengkap dengan penjelasan cara kerja kodenya.",
-    desc: "Tulis kode bersih, arsitektur aplikasi, algoritma, dan solusi debugging.",
+    label: "Desainkan gambar, poster, atau musik.",
+    prompt:
+      "Desainkan poster futuristik bertema Bintang AI di luar angkasa dengan gradasi biru elektrik dan ungu kosmik.",
+    desc: "Buat & edit gambar AI, logo, kartu ucapan, animasi interaktif & lagu.",
+    icon: "image",
+    mode: "image",
+  },
+  {
+    label: "Buat aplikasi web & dokumen siap unduh.",
+    prompt:
+      "Buatkan aplikasi Pomodoro Timer & To-Do List futuristik dalam satu file HTML interaktif agar langsung bisa saya pakai di Live Preview.",
+    desc: "Live preview web HTML/JS, eksekusi Python, & unduh DOCX/XLSX/PDF/ZIP.",
     icon: "code",
     mode: "coding",
   },
   {
-    label: "Jelaskan sesuatu kepada saya.",
-    prompt: "Jelaskan sesuatu kepada saya dengan bahasa yang sederhana, menarik, dan disertai analogi nyata: bagaimana cara kerja kecerdasan buatan modern?",
-    desc: "Pahami konsep rumit dengan penjelasan jernih dan contoh sehari-hari.",
-    icon: "sparkle",
-    mode: "general",
-  },
-  {
-    label: "Bantu saya mencari ide kreatif.",
-    prompt: "Bantu saya mencari ide kreatif untuk proyek teknologi atau konten digital yang unik, segar, dan bermanfaat.",
-    desc: "Brainstorming konsep proyek, konten, tulisan, bisnis, dan desain.",
-    icon: "bulb",
-    mode: "creative",
+    label: "Bantu belajar, riset & produktivitas.",
+    prompt:
+      "Buatkan jadwal belajar efektif minggu ini lengkap dengan tabel harian, tombol simpan ke Google Calendar, dan checklist tugas.",
+    desc: "Draf Gmail, jadwal Google Calendar, rangkuman web/PDF & solusi soal.",
+    icon: "book",
+    mode: "workspace",
   },
 ];
 
@@ -42,36 +46,50 @@ export const CAPABILITY_MODES = [
   {
     id: "general",
     title: "Bintang Chat",
-    sub: "Asisten pribadi serbaguna",
+    sub: "Asisten serbaguna",
     icon: "sparkle",
   },
   {
-    id: "writing",
-    title: "Bintang Write",
-    sub: "Dokumen, esai & tulisan",
-    icon: "pen",
+    id: "search",
+    title: "Web & Maps",
+    sub: "Info real-time & belanja",
+    icon: "globe",
+  },
+  {
+    id: "image",
+    title: "Buat Gambar",
+    sub: "Desain, media & musik",
+    icon: "image",
   },
   {
     id: "coding",
-    title: "Bintang Code",
-    sub: "Pemrograman & debugging",
+    title: "File & Coding",
+    sub: "DOCX/XLSX/PDF & Web",
     icon: "code",
   },
   {
-    id: "academic",
-    title: "Bintang Analyze",
-    sub: "Akademik, data & dokumen",
-    icon: "chart",
+    id: "workspace",
+    title: "Workspace",
+    sub: "Gmail, GCal & Tugas",
+    icon: "calendar",
   },
   {
-    id: "creative",
-    title: "Bintang Create",
-    sub: "Ide kreatif & inovasi",
-    icon: "bulb",
+    id: "academic",
+    title: "Belajar & Riset",
+    sub: "Rangkuman & akademik",
+    icon: "chart",
   },
 ];
 
-export function WelcomeView({ userName = "Alif", activeMode, onSelectMode, onTriggerPrompt }) {
+export function WelcomeView({
+  userName = "Alif",
+  activeMode,
+  onSelectMode,
+  onTriggerPrompt,
+  onOpenFeaturesGuide,
+  onOpenProductivity,
+  activeTasksCount = 0,
+}) {
   const displayUser = (userName || "Alif").trim() || "Teman";
   return h(
     "div",
@@ -92,11 +110,43 @@ export function WelcomeView({ userName = "Alif", activeMode, onSelectMode, onTri
     h(
       "p",
       { className: "hero-subtext" },
-      "Siap menemani belajar, menulis dokumen, membuat kode & debugging, menganalisis gambar/PDF, hingga berdiskusi lewat suara dalam Bahasa Indonesia maupun Inggris."
+      "Pencarian Web & Google Maps real-time, pembuatan Gambar & Aplikasi Web Interaktif, unduh dokumen Word/Excel/PDF, hingga asisten Gmail, Calendar & Tugas."
     ),
 
-    // 4 Required Example Questions
-    h("div", { className: "starter-section-title" }, "Mulai Cepat — Pilih Contoh Pertanyaan"),
+    // Quick Hub Launchers (1-Tap Feature Catalog & Productivity Hub)
+    h(
+      "div",
+      { className: "hero-quick-hubs" },
+      h(
+        "button",
+        {
+          type: "button",
+          className: "hub-pill-btn highlight",
+          onClick: onOpenFeaturesGuide,
+        },
+        h(Icon, { name: "grid", size: 15 }),
+        h("span", null, "Daftar Fitur & Kemampuan")
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          className: "hub-pill-btn",
+          onClick: onOpenProductivity,
+        },
+        h(Icon, { name: "checkSquare", size: 15 }),
+        h(
+          "span",
+          null,
+          activeTasksCount > 0
+            ? `Tugas & Pengingat (${activeTasksCount})`
+            : "Tugas, Catatan & Workspace"
+        )
+      )
+    ),
+
+    // 4 Starter Example Prompts
+    h("div", { className: "starter-section-title" }, "Mulai Cepat — Pilih Contoh Kemampuan"),
     h(
       "div",
       { className: "starter-grid" },
@@ -109,7 +159,7 @@ export function WelcomeView({ userName = "Alif", activeMode, onSelectMode, onTri
             className: "starter-card",
             onClick: () => {
               onSelectMode(item.mode);
-              onTriggerPrompt(item.label);
+              onTriggerPrompt(item.prompt);
             },
           },
           h("div", { className: "starter-icon-box" }, h(Icon, { name: item.icon, size: 19 })),
@@ -123,7 +173,7 @@ export function WelcomeView({ userName = "Alif", activeMode, onSelectMode, onTri
       )
     ),
 
-    // 5 Specialist Capability Mode Cards
+    // 6 Specialist Capability Mode Cards (Symmetrical 3x2 / 2x3 Grid!)
     h("div", { className: "starter-section-title" }, "Pilih Mode Keahlian Bintang AI"),
     h(
       "div",

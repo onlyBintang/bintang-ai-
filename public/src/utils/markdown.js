@@ -28,8 +28,28 @@ function highlightCodeTokens(code) {
   });
 }
 
+function isPreviewableWebCode(language, code) {
+  const lang = String(language || "").toLowerCase();
+  if (lang === "html" || lang === "htm" || lang === "svg") return true;
+  if ((lang === "xml" || !lang || lang === "text") && /<(?:!DOCTYPE\s+html|html|svg)\b/i.test(code)) {
+    return true;
+  }
+  return false;
+}
+
+function buildIframeSrcDoc(language, code) {
+  const lang = String(language || "").toLowerCase();
+  if (lang === "svg" || (/^\s*<svg\b/i.test(code) && !/<html\b/i.test(code))) {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:#0b1120;}svg{max-width:96%;max-height:96%;height:auto;}</style></head><body>${code}</body></html>`;
+  }
+  return code;
+}
+
 function CodeBlock({ language, code }) {
+  const canPreview = isPreviewableWebCode(language, code);
   const [copied, setCopied] = useState(false);
+  const [showPreview, setShowPreview] = useState(canPreview);
+  const [expanded, setExpanded] = useState(false);
 
   const handleCopy = async () => {
     try {
@@ -39,23 +59,77 @@ function CodeBlock({ language, code }) {
     } catch (_) {}
   };
 
+  const handleDownloadCode = () => {
+    const lang = String(language || "txt").toLowerCase();
+    const ext = lang === "python" ? "py" : lang === "javascript" ? "js" : lang || "txt";
+    const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = ext === "html" ? "aplikasi_bintang_ai.html" : `kode_bintang.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 300);
+  };
+
   return h(
     "div",
-    { className: "code-block-card" },
+    { className: `code-block-card ${expanded ? "preview-fullscreen" : ""}` },
     h(
       "div",
       { className: "code-block-header" },
       h("span", { className: "code-lang-badge" }, language || "kode"),
       h(
-        "button",
-        { type: "button", className: "copy-code-btn", onClick: handleCopy },
-        copied ? "✓ Tersalin!" : "Salin Kode"
+        "div",
+        { className: "code-header-actions" },
+        canPreview
+          ? h(
+              "button",
+              {
+                type: "button",
+                className: `copy-code-btn preview-toggle ${showPreview ? "active" : ""}`,
+                onClick: () => setShowPreview((v) => !v),
+              },
+              showPreview ? "{" + "} Lihat Kode" : "▶ Live Preview"
+            )
+          : null,
+        canPreview && showPreview
+          ? h(
+              "button",
+              {
+                type: "button",
+                className: "copy-code-btn",
+                onClick: () => setExpanded((v) => !v),
+              },
+              expanded ? "✕ Tutup Penuh" : "⛶ Penuh"
+            )
+          : null,
+        h(
+          "button",
+          { type: "button", className: "copy-code-btn", onClick: handleDownloadCode },
+          "⬇ Unduh"
+        ),
+        h(
+          "button",
+          { type: "button", className: "copy-code-btn", onClick: handleCopy },
+          copied ? "✓ Tersalin!" : "Salin"
+        )
       )
     ),
-    h("pre", {
-      className: "code-block-pre",
-      dangerouslySetInnerHTML: { __html: highlightCodeTokens(code) },
-    })
+    canPreview && showPreview
+      ? h("iframe", {
+          className: "live-preview-iframe",
+          title: "Live Web Preview Bintang AI",
+          sandbox: "allow-scripts allow-forms allow-modals",
+          srcDoc: buildIframeSrcDoc(language, code),
+        })
+      : h("pre", {
+          className: "code-block-pre",
+          dangerouslySetInnerHTML: { __html: highlightCodeTokens(code) },
+        })
   );
 }
 
@@ -282,12 +356,43 @@ function renderMarkdownBlocks(markdownText) {
   return elements;
 }
 
+export function extractSmartActions(rawContent) {
+  const raw = String(rawContent || "");
+  const actions = [];
+
+  // Match completed ```bintang-actions ... ``` JSON blocks
+  const completeRe = /```bintang-actions\s*([\s\S]*?)```/gi;
+  let match;
+  while ((match = completeRe.exec(raw)) !== null) {
+    try {
+      const parsed = JSON.parse(match[1].trim());
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item === "object" && item.type) {
+            actions.push(item);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Strip both completed and in-flight streaming ```bintang-actions blocks from visible text
+  const cleanedText = raw
+    .replace(/```bintang-actions\s*[\s\S]*?```/gi, "")
+    .replace(/```bintang-actions[\s\S]*$/i, "")
+    .trim();
+
+  return { cleanedText, actions };
+}
+
 export function MarkdownContent({ content }) {
-  return h("div", { className: "md-content" }, renderMarkdownBlocks(content));
+  const { cleanedText } = extractSmartActions(content);
+  return h("div", { className: "md-content" }, renderMarkdownBlocks(cleanedText));
 }
 
 export function stripMarkdownForSpeech(markdown) {
-  return String(markdown || "")
+  const { cleanedText } = extractSmartActions(markdown);
+  return String(cleanedText || "")
     .replace(/```[\s\S]*?```/g, " Blok kode disertakan di layar. ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
