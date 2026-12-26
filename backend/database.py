@@ -77,6 +77,12 @@ class ConversationDB:
 
                 CREATE INDEX IF NOT EXISTS idx_conversations_updated
                     ON conversations(updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             # Migrate existing local SQLite databases seamlessly if visitor_id column doesn't exist yet
@@ -410,3 +416,31 @@ class ConversationDB:
             else:
                 cur = conn.execute("DELETE FROM conversations")
             return cur.rowcount
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+            return str(row["value"]) if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        now = _utc_now_iso()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (key, str(value), now),
+            )
+
+    def get_global_stats(self) -> Dict[str, int]:
+        with self._lock, self._connect() as conn:
+            c_count = conn.execute("SELECT COUNT(*) AS cnt FROM conversations").fetchone()["cnt"]
+            m_count = conn.execute("SELECT COUNT(*) AS cnt FROM messages").fetchone()["cnt"]
+            v_count = conn.execute("SELECT COUNT(DISTINCT visitor_id) AS cnt FROM conversations").fetchone()["cnt"]
+        return {
+            "total_conversations": int(c_count or 0),
+            "total_messages": int(m_count or 0),
+            "unique_visitors": int(v_count or 0),
+        }

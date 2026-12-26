@@ -82,15 +82,17 @@ export const CAPABILITY_MODES = [
 ];
 
 export function WelcomeView({
-  userName = "Alif",
+  userName = "Teman",
+  isVerifiedOwner = false,
   activeMode,
   onSelectMode,
   onTriggerPrompt,
   onOpenFeaturesGuide,
   onOpenProductivity,
+  onOpenOwnerModal,
   activeTasksCount = 0,
 }) {
-  const displayUser = (userName || "Alif").trim() || "Teman";
+  const displayUser = isVerifiedOwner ? "Bos Alif" : (userName || "Teman").trim() || "Teman";
   return h(
     "div",
     { className: "welcome-container" },
@@ -98,7 +100,13 @@ export function WelcomeView({
     h(
       "div",
       { className: "hero-tagline-pill" },
-      h("span", null, "⭐ BINTANG AI • Your Smartest Personal Assistant • Created by Alif")
+      h(
+        "span",
+        null,
+        isVerifiedOwner
+          ? "👑 MODE OWNER RESMI AKTIF • BINTANG AI • CREATED BY ALIF"
+          : "⭐ BINTANG AI • Your Smartest Personal Assistant • Created by Alif"
+      )
     ),
     h(
       "h1",
@@ -142,6 +150,16 @@ export function WelcomeView({
             ? `Tugas & Pengingat (${activeTasksCount})`
             : "Tugas, Catatan & Workspace"
         )
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          className: `hub-pill-btn owner-hub-pill ${isVerifiedOwner ? "verified" : ""}`,
+          onClick: onOpenOwnerModal,
+        },
+        h("span", null, "👑"),
+        h("span", null, isVerifiedOwner ? "Panel Owner (Alif)" : "Login Owner")
       )
     ),
 

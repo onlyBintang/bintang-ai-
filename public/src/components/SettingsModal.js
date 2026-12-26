@@ -17,6 +17,8 @@ export function SettingsModal({
   onClose,
   userName,
   onChangeUserName,
+  isVerifiedOwner = false,
+  onOpenOwnerModal,
   theme,
   onSetTheme,
   models,
@@ -119,19 +121,35 @@ export function SettingsModal({
           h(
             "div",
             { className: "owner-left" },
-            h("div", { className: "owner-avatar" }, "⭐"),
+            h("div", { className: `owner-avatar ${isVerifiedOwner ? "gold" : ""}` }, "👑"),
             h(
               "div",
               null,
-              h("div", { className: "setting-label" }, "Bintang AI — Created by Alif"),
+              h(
+                "div",
+                { className: "setting-label" },
+                isVerifiedOwner
+                  ? "Mode Owner Resmi Aktif (Bos Alif)"
+                  : "Bintang AI — Created by Alif"
+              ),
               h(
                 "div",
                 { className: "setting-hint" },
-                "Your Smartest Personal Assistant • Ditenagai Google Gemini API"
+                isVerifiedOwner
+                  ? "Anda masuk sebagai Pencipta & Pemilik sah Bintang AI"
+                  : "Punya akses pemilik? Login untuk membuka Panel Kontrol Owner"
               )
             )
           ),
-          h("span", { className: "owner-badge" }, "CREATOR: ALIF")
+          h(
+            "button",
+            {
+              type: "button",
+              className: "owner-gold-btn compact",
+              onClick: onOpenOwnerModal,
+            },
+            isVerifiedOwner ? "👑 Panel Owner" : "👑 Login Owner"
+          )
         )
       ),
 

@@ -45,7 +45,8 @@ const ACTION_ICONS = {
 export function MessageBubble({
   message,
   conversationTitle,
-  userName = "Alif",
+  userName = "Teman",
+  isVerifiedOwner = false,
   isLastAssistant,
   isStreaming,
   toolStatus,
@@ -69,8 +70,8 @@ export function MessageBubble({
   const generatedImages = allAttachments.filter((a) => a.kind === "generated_image");
   const citations = allAttachments.filter((a) => a.kind === "citation" && a.url);
 
-  const cleanName = (userName || "Alif").trim() || "Kamu";
-  const userInitial = cleanName.charAt(0).toUpperCase();
+  const cleanName = isVerifiedOwner ? "Alif" : (userName || "Teman").trim() || "Kamu";
+  const userInitial = isVerifiedOwner ? "👑" : cleanName.charAt(0).toUpperCase();
 
   const { cleanedText, actions: smartActions } = isUser
     ? { cleanedText: message.content || "", actions: [] }
@@ -110,7 +111,11 @@ export function MessageBubble({
     { className: `msg-row ${isUser ? "user" : "assistant"}` },
     h(
       "div",
-      { className: `msg-avatar ${isUser ? "user" : "ai"}` },
+      {
+        className: `msg-avatar ${isUser ? "user" : "ai"} ${
+          isUser && isVerifiedOwner ? "owner-gold-avatar" : ""
+        }`,
+      },
       isUser ? userInitial : h(BintangStarIcon, { size: 21 })
     ),
     h(
@@ -120,6 +125,9 @@ export function MessageBubble({
         "div",
         { className: "msg-sender-line" },
         h("span", null, isUser ? cleanName : "Bintang AI"),
+        isUser && isVerifiedOwner
+          ? h("span", { className: "owner-gold-badge" }, "👑 OWNER")
+          : null,
         !isUser && message.model
           ? h("span", { className: "msg-model-tag" }, message.model)
           : null

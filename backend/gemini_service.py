@@ -1112,6 +1112,7 @@ def stream_bintang_response(
     prior_messages: Optional[List[Dict[str, Any]]] = None,
     web_search: bool = True,
     user_location: Optional[Dict[str, float]] = None,
+    is_verified_owner: bool = False,
 ) -> Generator[Dict[str, Any], None, None]:
     """
     High-level streaming generator for Bintang AI chat turns.
@@ -1147,10 +1148,12 @@ def stream_bintang_response(
 
     primary_model = normalize_model(model_name)
     candidate_models = [primary_model] + [m for m in FALLBACK_MODEL_ORDER if m != primary_model]
+    effective_user_name = "Alif" if is_verified_owner else user_name
     system_instruction = build_system_instruction(
         mode=mode,
         language_pref=language_pref,
-        user_name=user_name,
+        user_name=effective_user_name,
+        is_verified_owner=is_verified_owner,
     )
     has_binary_att = any(
         not _is_text_attachment(a.get("name", ""), a.get("mime_type", ""))

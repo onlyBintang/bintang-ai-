@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import re
+import time
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,8 +21,11 @@ from .config import (
     FRONTEND_DIR,
     SUPPORTED_MODELS,
     is_api_key_configured,
+    issue_owner_token,
     normalize_model,
     save_api_key_to_env,
+    verify_owner_password,
+    verify_owner_token,
 )
 from .database import ConversationDB
 from .gemini_service import (
@@ -142,6 +146,10 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             return raw_vid
         return "default"
 
+    def _is_verified_owner(self) -> bool:
+        raw_token = (self.headers.get("X-Owner-Token") or "").strip()
+        return verify_owner_token(raw_token)
+
     def _resolve_request_path_and_query(self) -> tuple[str, dict[str, list[str]]]:
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
@@ -160,20 +168,45 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
         path, query = self._resolve_request_path_and_query()
 
         if path == "/api/status":
+            saved_def_model = self.db.get_setting("default_model", "")
             self._send_json(
                 HTTPStatus.OK,
                 {
                     "ok": True,
                     "api_configured": is_api_key_configured(),
                     "engine": get_engine_name(),
-                    "default_model": normalize_model(None),
+                    "default_model": normalize_model(saved_def_model or None),
                     "models": SUPPORTED_MODELS,
+                    "is_owner": self._is_verified_owner(),
+                    "announcement": self.db.get_setting("announcement", ""),
                     "assistant": {
                         "name": "Bintang AI",
                         "tagline": "Your Smartest Personal Assistant",
                         "owner": "Alif",
                         "primary_language": "Indonesia",
                     },
+                },
+            )
+            return
+
+        if path == "/api/owner/stats":
+            if not self._is_verified_owner():
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"ok": False, "error": "Sesi Owner belum terverifikasi. Silakan login terlebih dahulu."},
+                )
+                return
+            stats = self.db.get_global_stats()
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "owner": "Alif",
+                    "engine": get_engine_name(),
+                    "api_configured": is_api_key_configured(),
+                    "announcement": self.db.get_setting("announcement", ""),
+                    "default_model": normalize_model(self.db.get_setting("default_model", "") or None),
+                    "stats": stats,
                 },
             )
             return
@@ -216,6 +249,14 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/config/secret":
             self._handle_save_secret(body)
+            return
+
+        if path == "/api/owner/login":
+            self._handle_owner_login(body)
+            return
+
+        if path == "/api/owner/settings":
+            self._handle_owner_settings(body)
             return
 
         if path == "/api/conversations":
@@ -295,15 +336,57 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
     # Endpoint Implementations
     # ------------------------------------------------------------------
+    def _handle_owner_login(self, body: Dict[str, Any]) -> None:
+        candidate = str(body.get("password") or "").strip()
+        if not verify_owner_password(candidate):
+            time.sleep(0.25)
+            self._send_json(
+                HTTPStatus.UNAUTHORIZED,
+                {"ok": False, "error": "Password Owner salah. Akses ditolak."},
+            )
+            return
+        token = issue_owner_token()
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "owner_token": token,
+                "owner_name": "Alif",
+                "message": "Selamat datang kembali, Bos Alif! Mode Owner resmi aktif.",
+            },
+        )
+
+    def _handle_owner_settings(self, body: Dict[str, Any]) -> None:
+        if not self._is_verified_owner():
+            self._send_json(
+                HTTPStatus.UNAUTHORIZED,
+                {"ok": False, "error": "Hanya Owner terverifikasi yang dapat mengubah pengaturan global."},
+            )
+            return
+        if "announcement" in body:
+            ann = str(body.get("announcement") or "").strip()[:280]
+            self.db.set_setting("announcement", ann)
+        if "default_model" in body and body.get("default_model"):
+            def_m = normalize_model(str(body.get("default_model")))
+            self.db.set_setting("default_model", def_m)
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "announcement": self.db.get_setting("announcement", ""),
+                "default_model": normalize_model(self.db.get_setting("default_model", "") or None),
+            },
+        )
+
     def _handle_save_secret(self, body: Dict[str, Any]) -> None:
         """
-        Write-only server-side secret configuration restricted strictly to localhost.
+        Write-only server-side secret configuration restricted to localhost or verified Owner.
         Never returns or echoes any portion of the API key.
         """
-        if not self._is_localhost_client():
+        if not (self._is_localhost_client() or self._is_verified_owner()):
             self._send_json(
                 HTTPStatus.FORBIDDEN,
-                {"ok": False, "error": "Konfigurasi API Key hanya diizinkan dari perangkat lokal (localhost)."},
+                {"ok": False, "error": "Konfigurasi API Key dikunci hanya untuk Owner (Alif)."},
             )
             return
 
@@ -355,9 +438,11 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             return
 
         visitor_id = self._get_visitor_id()
+        is_owner = self._is_verified_owner()
         mode = str(body.get("mode") or "general")
         language_pref = str(body.get("language") or "id")
-        user_name = str(body.get("user_name") or "Alif").strip()[:40] or "Alif"
+        raw_uname = str(body.get("user_name") or "Teman").strip()[:40] or "Teman"
+        user_name = "Alif" if is_owner else raw_uname
         model = normalize_model(body.get("model") or DEFAULT_MODEL)
         web_search = bool(body.get("web_search", True))
         user_location = body.get("location") if isinstance(body.get("location"), dict) else None
@@ -434,6 +519,7 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             prior_messages=prior_messages,
             web_search=web_search,
             user_location=user_location,
+            is_verified_owner=is_owner,
         ):
             ev_type = ev.get("type")
             if ev_type == "model_switched":
@@ -537,9 +623,11 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
 
         last_user_msg = messages[-1]
         prior_messages = messages[:-1]
+        is_owner = self._is_verified_owner()
         mode = str(body.get("mode") or conv.get("mode") or "general")
         language_pref = str(body.get("language") or "id")
-        user_name = str(body.get("user_name") or "Alif").strip()[:40] or "Alif"
+        raw_uname = str(body.get("user_name") or "Teman").strip()[:40] or "Teman"
+        user_name = "Alif" if is_owner else raw_uname
         model = normalize_model(body.get("model") or conv.get("model") or DEFAULT_MODEL)
         web_search = bool(body.get("web_search", True))
         user_location = body.get("location") if isinstance(body.get("location"), dict) else None
@@ -592,6 +680,7 @@ class BintangRequestHandler(BaseHTTPRequestHandler):
             prior_messages=prior_messages,
             web_search=web_search,
             user_location=user_location,
+            is_verified_owner=is_owner,
         ):
             ev_type = ev.get("type")
             if ev_type == "model_switched":

@@ -5,6 +5,22 @@
  */
 
 const VISITOR_KEY = "bintang_ai_visitor_id_v1";
+const OWNER_TOKEN_KEY = "bintang_ai_owner_token_v1";
+
+export function getOwnerToken() {
+  try {
+    return localStorage.getItem(OWNER_TOKEN_KEY) || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+export function setOwnerToken(token) {
+  try {
+    if (token) localStorage.setItem(OWNER_TOKEN_KEY, token);
+    else localStorage.removeItem(OWNER_TOKEN_KEY);
+  } catch (_) {}
+}
 
 export function getVisitorId() {
   try {
@@ -25,8 +41,48 @@ export function getVisitorId() {
 
 function buildHeaders(withJson = false) {
   const headers = { "X-Visitor-Id": getVisitorId() };
+  const ownerTok = getOwnerToken();
+  if (ownerTok) headers["X-Owner-Token"] = ownerTok;
   if (withJson) headers["Content-Type"] = "application/json";
   return headers;
+}
+
+export async function loginOwnerRequest(password) {
+  const res = await fetch("/api/owner/login", {
+    method: "POST",
+    headers: buildHeaders(true),
+    body: JSON.stringify({ password }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || "Password Owner salah.");
+  }
+  if (data.owner_token) {
+    setOwnerToken(data.owner_token);
+  }
+  return data;
+}
+
+export async function fetchOwnerStats() {
+  const res = await fetch("/api/owner/stats", { headers: buildHeaders(false) });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || "Gagal memuat statistik Owner.");
+  }
+  return data;
+}
+
+export async function saveOwnerGlobalSettings(payload) {
+  const res = await fetch("/api/owner/settings", {
+    method: "POST",
+    headers: buildHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || "Gagal menyimpan pengaturan Owner.");
+  }
+  return data;
 }
 
 export async function fetchServerStatus() {

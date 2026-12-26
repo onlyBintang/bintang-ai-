@@ -8,7 +8,8 @@ import { h, useState, Fragment } from "../lib/react-htm.js";
 import { BintangStarIcon, Icon } from "./StarLogo.js";
 
 export function Sidebar({
-  userName = "Alif",
+  userName = "Teman",
+  isVerifiedOwner = false,
   isOpen,
   onCloseMobile,
   conversations,
@@ -20,15 +21,15 @@ export function Sidebar({
   onRenameConversation,
   onDeleteConversation,
   onOpenSettings,
+  onOpenOwnerModal,
   onOpenFeaturesGuide,
   onOpenProductivity,
   activeTasksCount = 0,
 }) {
   const [editingId, setEditingId] = useState(null);
   const [editingTitle, setEditingTitle] = useState("");
-  const cleanName = (userName || "Teman").trim() || "Teman";
-  const isOwner = cleanName.toLowerCase() === "alif";
-  const initial = cleanName.charAt(0).toUpperCase();
+  const cleanName = isVerifiedOwner ? "Alif" : (userName || "Teman").trim() || "Teman";
+  const initial = isVerifiedOwner ? "👑" : cleanName.charAt(0).toUpperCase();
 
   const startEditing = (e, conv) => {
     e.stopPropagation();
@@ -252,21 +253,41 @@ export function Sidebar({
             })
       ),
 
-      // Footer User Profile & Creator Credit
+      // Footer User Profile, Owner Login & Creator Credit
       h(
         "div",
         { className: "sidebar-footer" },
         h(
+          "button",
+          {
+            type: "button",
+            className: `sidebar-owner-login-btn ${isVerifiedOwner ? "verified" : ""}`,
+            onClick: () => {
+              onCloseMobile();
+              if (onOpenOwnerModal) onOpenOwnerModal();
+            },
+          },
+          h("span", null, "👑"),
+          h(
+            "span",
+            null,
+            isVerifiedOwner ? "Panel Kontrol Owner (Alif)" : "Login Owner (Khusus Alif)"
+          )
+        ),
+        h(
           "div",
           {
-            className: "owner-card",
-            onClick: onOpenSettings,
+            className: `owner-card ${isVerifiedOwner ? "verified-owner" : ""}`,
+            onClick: () => {
+              onCloseMobile();
+              onOpenSettings();
+            },
             title: "Ubah Nama, Tema & Pengaturan Bintang AI",
           },
           h(
             "div",
             { className: "owner-left" },
-            h("div", { className: "owner-avatar" }, initial),
+            h("div", { className: `owner-avatar ${isVerifiedOwner ? "gold" : ""}` }, initial),
             h(
               "div",
               { className: "owner-info" },
@@ -274,9 +295,17 @@ export function Sidebar({
                 "div",
                 { className: "owner-name" },
                 h("span", null, cleanName),
-                h("span", { className: "owner-badge" }, isOwner ? "OWNER" : "USER")
+                isVerifiedOwner
+                  ? h("span", { className: "owner-gold-badge" }, "👑 OWNER")
+                  : h("span", { className: "owner-badge" }, "USER")
               ),
-              h("div", { className: "owner-role" }, "Created by Alif • Pengaturan")
+              h(
+                "div",
+                { className: "owner-role" },
+                isVerifiedOwner
+                  ? "Creator Terverifikasi • Pengaturan"
+                  : "Created by Alif • Pengaturan"
+              )
             )
           ),
           h(Icon, { name: "settings", size: 17 })

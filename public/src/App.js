@@ -16,6 +16,7 @@ import {
   clearAllConversations,
   streamChatRequest,
   encodeFileAttachment,
+  setOwnerToken,
 } from "./services/api.js";
 import { useVoice } from "./hooks/useVoice.js";
 import { StarfieldBg } from "./components/StarfieldBg.js";
@@ -25,6 +26,7 @@ import { WelcomeView } from "./components/WelcomeView.js";
 import { MessageBubble } from "./components/MessageBubble.js";
 import { ChatComposer } from "./components/ChatComposer.js";
 import { SettingsModal } from "./components/SettingsModal.js";
+import { OwnerModal } from "./components/OwnerModal.js";
 import { EditablePdfModal } from "./components/EditablePdfModal.js";
 import { ProductivityModal } from "./components/ProductivityModal.js";
 import {
@@ -111,7 +113,9 @@ export function App() {
   const [reminders, setReminders] = useState(initialProd.reminders);
   const [notes, setNotes] = useState(initialProd.notes);
 
-  // Server & Conversation State
+  // Server, Owner Verification & Conversation State
+  const [isVerifiedOwner, setIsVerifiedOwner] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
   const [apiConfigured, setApiConfigured] = useState(true);
   const [engineName, setEngineName] = useState("Interactions API");
   const [models, setModels] = useState([
@@ -140,6 +144,7 @@ export function App() {
   // Modals, Drawers & Toasts
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ownerModalOpen, setOwnerModalOpen] = useState(false);
   const [featuresGuideOpen, setFeaturesGuideOpen] = useState(false);
   const [productivityOpen, setProductivityOpen] = useState(false);
   const [pdfStudio, setPdfStudio] = useState({ open: false, title: "", markdown: "" });
@@ -287,6 +292,20 @@ export function App() {
         if (st.engine) setEngineName(st.engine);
         if (Array.isArray(st.models) && st.models.length > 0) {
           setModels(st.models);
+        }
+        if (st.is_owner) {
+          setIsVerifiedOwner(true);
+          setUserName("Alif");
+          setShowNameModal(false);
+        } else {
+          setIsVerifiedOwner(false);
+          setOwnerToken("");
+        }
+        if (typeof st.announcement === "string") {
+          setAnnouncement(st.announcement);
+        }
+        if (!initialPrefs.model && st.default_model) {
+          setSelectedModel(st.default_model);
         }
       } catch (_) {
         notify("Gagal menghubungi server backend Bintang AI.");
@@ -806,6 +825,7 @@ export function App() {
     // Left Navigation Sidebar
     h(Sidebar, {
       userName,
+      isVerifiedOwner,
       isOpen: mobileSidebarOpen,
       onCloseMobile: () => setMobileSidebarOpen(false),
       conversations,
@@ -817,6 +837,7 @@ export function App() {
       onRenameConversation: handleRenameConversation,
       onDeleteConversation: handleDeleteConversation,
       onOpenSettings: () => setSettingsOpen(true),
+      onOpenOwnerModal: () => setOwnerModalOpen(true),
       onOpenFeaturesGuide: () => setFeaturesGuideOpen(true),
       onOpenProductivity: () => setProductivityOpen(true),
       activeTasksCount,
@@ -839,6 +860,15 @@ export function App() {
         onOpenMobileSidebar: () => setMobileSidebarOpen(true),
         onOpenSettings: () => setSettingsOpen(true),
       }),
+
+      announcement
+        ? h(
+            "div",
+            { className: "owner-announce-banner" },
+            h("span", null, "👑 "),
+            h("span", null, announcement)
+          )
+        : null,
 
       !apiConfigured
         ? h(
@@ -868,11 +898,13 @@ export function App() {
         messages.length === 0
           ? h(WelcomeView, {
               userName,
+              isVerifiedOwner,
               activeMode,
               onSelectMode: setActiveMode,
               onTriggerPrompt: (promptText) => executeSendPrompt(promptText),
               onOpenFeaturesGuide: () => setFeaturesGuideOpen(true),
               onOpenProductivity: () => setProductivityOpen(true),
+              onOpenOwnerModal: () => setOwnerModalOpen(true),
               activeTasksCount,
             })
           : h(
@@ -884,6 +916,7 @@ export function App() {
                   message: msg,
                   conversationTitle: activeTitle || "Dokumen Bintang AI",
                   userName,
+                  isVerifiedOwner,
                   isLastAssistant: msg.id === lastAssistantId,
                   isStreaming,
                   toolStatus: msg.id === lastAssistantId ? toolStatus : "",
@@ -998,10 +1031,42 @@ export function App() {
                 { type: "submit", className: "primary-btn", style: { flex: 1 } },
                 "Mulai Chat ✨"
               )
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "owner-inline-link-btn",
+                onClick: () => {
+                  setShowNameModal(false);
+                  setOwnerModalOpen(true);
+                },
+              },
+              "👑 Saya Alif — Login sebagai Owner"
             )
           )
         )
       : null,
+
+    // Owner Authentication & Control Dashboard Modal
+    h(OwnerModal, {
+      isOpen: ownerModalOpen,
+      onClose: () => setOwnerModalOpen(false),
+      isVerifiedOwner,
+      onOwnerAuthChanged: (verified, ownerName) => {
+        setIsVerifiedOwner(verified);
+        if (verified) {
+          setUserName(ownerName || "Alif");
+          setShowNameModal(false);
+        } else if ((userName || "").toLowerCase() === "alif") {
+          setUserName("Teman");
+        }
+      },
+      models,
+      announcement,
+      onAnnouncementUpdated: setAnnouncement,
+      onNotify: notify,
+    }),
 
     // Features Catalog & Guide Modal
     h(FeaturesGuideModal, {
@@ -1054,6 +1119,11 @@ export function App() {
       onClose: () => setSettingsOpen(false),
       userName,
       onChangeUserName: (val) => setUserName(val),
+      isVerifiedOwner,
+      onOpenOwnerModal: () => {
+        setSettingsOpen(false);
+        setOwnerModalOpen(true);
+      },
       theme,
       onSetTheme: setTheme,
       models,

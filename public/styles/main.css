@@ -2281,6 +2281,249 @@ body,
 }
 
 /* ==========================================================================
+   OWNER AUTHENTICATION, GOLDEN CROWN BADGES & ADMIN CONTROL PANEL
+   ========================================================================== */
+.owner-gold-badge {
+  font-size: 0.64rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(234, 179, 8, 0.34));
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.28);
+}
+
+[data-theme="light"] .owner-gold-badge {
+  background: linear-gradient(135deg, #fef3c7, #fde68a);
+  color: #b45309;
+  border-color: #f59e0b;
+}
+
+.owner-avatar.gold,
+.msg-avatar.owner-gold-avatar {
+  background: linear-gradient(135deg, #f59e0b 0%, #eab308 50%, #d97706 100%);
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.48);
+  border: 1px solid rgba(253, 224, 71, 0.75);
+}
+
+.owner-card.verified-owner {
+  border-color: rgba(251, 191, 36, 0.52);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(124, 58, 237, 0.12));
+}
+
+.sidebar-owner-login-btn {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(37, 99, 235, 0.16));
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.79rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.sidebar-owner-login-btn.verified {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.26), rgba(217, 119, 6, 0.22));
+  border-color: rgba(251, 191, 36, 0.75);
+}
+
+.sidebar-owner-login-btn:hover {
+  transform: translateY(-1px);
+  border-color: #fbbf24;
+  box-shadow: 0 4px 18px rgba(245, 158, 11, 0.28);
+}
+
+.hub-pill-btn.owner-hub-pill {
+  border-color: rgba(251, 191, 36, 0.48);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(124, 58, 237, 0.14));
+}
+
+.hub-pill-btn.owner-hub-pill.verified {
+  border-color: rgba(251, 191, 36, 0.8);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.25), rgba(217, 119, 6, 0.22));
+}
+
+.owner-inline-link-btn {
+  border: none;
+  background: transparent;
+  color: #fbbf24;
+  font-family: inherit;
+  font-size: 0.79rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+[data-theme="light"] .owner-inline-link-btn {
+  color: #b45309;
+}
+
+.owner-modal {
+  max-width: 540px;
+}
+
+.owner-login-form,
+.owner-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.owner-crown-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 6px 4px;
+}
+
+.owner-crown-circle {
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.75rem;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(217, 119, 6, 0.3));
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  box-shadow: 0 0 28px rgba(245, 158, 11, 0.32);
+  margin-bottom: 4px;
+}
+
+.owner-pwd-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.owner-pwd-input {
+  width: 100%;
+  padding: 11px 44px 11px 14px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.owner-eye-btn {
+  position: absolute;
+  right: 8px;
+  border: none;
+  background: transparent;
+  font-size: 1.05rem;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+
+.owner-error-box {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: var(--danger);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.owner-gold-btn {
+  padding: 11px 16px;
+  border-radius: 11px;
+  border: 1px solid rgba(253, 224, 71, 0.55);
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 52%, #7c3aed 100%);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 22px rgba(245, 158, 11, 0.35);
+  transition: all 0.18s ease;
+  white-space: nowrap;
+}
+
+.owner-gold-btn.compact {
+  padding: 8px 13px;
+  font-size: 0.78rem;
+}
+
+.owner-gold-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+
+.owner-gold-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.owner-verified-banner {
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.15), rgba(37, 99, 235, 0.14));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.owner-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.owner-stat-card {
+  padding: 11px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  text-align: center;
+}
+
+.owner-stat-num {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--accent-electric);
+}
+
+[data-theme="light"] .owner-stat-num {
+  color: var(--accent-blue);
+}
+
+.owner-stat-lbl {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+  font-weight: 600;
+}
+
+.owner-announce-banner {
+  margin: 8px 18px 0;
+  padding: 8px 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.14), rgba(37, 99, 235, 0.14));
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
    RESPONSIVE MOBILE & TABLET DESIGN
    ========================================================================== */
 .sidebar-backdrop {
@@ -2523,8 +2766,15 @@ body,
     font-size: 0.74rem;
   }
 
-  .workspace-shortcuts-grid {
+  .workspace-shortcuts-grid,
+  .owner-stats-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .owner-announce-banner {
+    margin: 6px 10px 0;
+    font-size: 0.75rem;
+    padding: 7px 10px;
   }
 
   .doc-paper-sheet {
